@@ -2,6 +2,16 @@
 
 ## Unreleased — 2026-12-12
 
+- chore(deps): upgrade Synapse stack in `dsh-storage-synapse` —
+  `@filoz/synapse-sdk` 3.0.1 → 3.2.0, `@filoz/synapse-core` 0.11.1 → 0.13.1,
+  `filecoin-pin` 2.4.0 → 3.0.0 (pnpm override forces filecoin-pin's nested
+  `^0.12.0` core onto the single 0.13.1).
+  - Upstream breaking changes reviewed and not used here: core 0.12 removed
+    the `piece` merkle/fr32/sizing exports, core 0.13 regenerated ABIs drop
+    `MAX_ENQUEUED_REMOVALS`/`CacheMissPaymentAlreadyTerminated`, filecoin-pin
+    3.0 encryption-v2 (keysmith format 2) — this package uses only
+    `Piece.from`/`tryFrom`, `findPiece`, chains/sp-registry helpers, and
+    filecoin-pin `core/synapse|payments|upload`, all unchanged.
 - chore(deps): upgrade harness train to dsh 0.3.0-rc.1 (cordis 4.2.0,
   schemastery 3.20.0)
   - Bump every `@deepseek-ai/dsh-*` peer/devDependency, the

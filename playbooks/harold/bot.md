@@ -61,21 +61,12 @@ playbooks:
 
 ## Activation
 
-In the shipped `havencto/openfilebot-mausbot` image this playbook is baked in
-at `/opt/playbooks/harold`. It is **not** auto-applied silently: first-boot
-logs print the install command, and the bot-focus service still applies the
-focused standing instructions (`HAVEN_AGENT_SOUL` in
-`docker/mausbot/bot-focus-core.mjs`) to any bot named Harold.
-
-When/if the OpenMausBot CLI gains a playbook-import verb, apply it with:
-
-```bash
-docker exec <container> openmausbot playbook apply /opt/playbooks/harold --yes
-```
-
-Until then, create a bot named **Harold**, select the Haven Web3 (dsh)
-engine, and upload `avatars/harold-main.webp` — the standing instructions
-above are applied automatically on boot (see `docker/mausbot/README.md`).
+This file is the sole source of truth. The shipped
+`havencto/openfilebot-mausbot` image bakes this playbook in at
+`/opt/playbooks/harold`, and on boot the `bot-focus` service parses this
+file and creates/applies the Harold bot from it (name, instructions,
+avatar, skills). There is no other install path — no manual bot creation,
+avatar upload, or CLI apply step.
 
 ## Mission
 

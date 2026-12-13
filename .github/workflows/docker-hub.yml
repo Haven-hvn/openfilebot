@@ -165,6 +165,19 @@ jobs:
           docker exec smoke test -f /opt/playbooks/harold/avatars/harold-main.webp
           docker exec smoke test -f /opt/playbooks/harold/skills/release-gating/SKILL.md
           docker exec smoke sh -c 'test $(stat -c%s /opt/playbooks/harold/avatars/harold-main.webp) -le 65536'
+          # Verify bot-focus applied the playbook: Harold exists with soul + avatar.
+          harold_ok=0
+          for _ in $(seq 1 30); do
+            if docker exec smoke curl -sf http://127.0.0.1:8799/api/bots > /tmp/bots.json \
+               && grep -q '"name":"Harold"\|"name": "Harold"' /tmp/bots.json \
+               && grep -q 'You are Harold' /tmp/bots.json \
+               && grep -q '/api/attachments/' /tmp/bots.json; then
+              harold_ok=1
+              break
+            fi
+            sleep 3
+          done
+          test "$harold_ok" = "1"
 
           # Verify `openmausbot pair` works from docker exec (root -> maus drop).
           pair_out=$(docker exec smoke openmausbot pair)

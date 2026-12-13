@@ -11,28 +11,31 @@ this folder in at `/opt/playbooks/harold`.
 
 ## Install
 
+There is exactly one install path: boot the image. On startup the
+`bot-focus` service (supervisord program `mausbot-bot-focus`) reads
+`/opt/playbooks/harold/bot.md` — this folder's `bot.md` — and applies it:
+
+- no Harold bot → create it (`POST /api/bots`), upload
+  `avatars/harold-main.webp` (`POST /api/attachments` → `avatarUrl`), PATCH
+  the soul + `toolScope` deny list, POST each skill
+  (`POST /api/bots/{id}/skill-template`);
+- Harold exists but unfocused → same PATCH + skills, once;
+- Harold already matches → untouched (Settings edits persist).
+
 ```bash
 wslc pull havencto/openfilebot-mausbot:latest
 wslc run -d --name haven-mausbot <flags per docker/README.md> havencto/openfilebot-mausbot:latest
+# Harold appears in the GUI bots list on first boot.
 ```
 
-Harold is not silently auto-created. Create a bot named **Harold**,
-select the Haven Web3 (dsh) engine, and upload the avatar; the focused
-standing instructions are then applied automatically by the bot-focus
-service. If/when `openmausbot playbook apply` exists:
-
-```bash
-docker exec haven-mausbot openmausbot playbook apply /opt/playbooks/harold --yes
-```
-
-User edits after install persist in `/data/openmausbot/` and are never
-overwritten by the playbook or the bot-focus service.
+No manual bot creation, avatar upload, or `openmausbot playbook apply`
+step — those paths do not exist.
 
 ## Layout
 
-- `bot.md` — bot definition (frontmatter + mission). Standing
-  instructions are kept in sync with `HAVEN_AGENT_SOUL` in
-  `docker/mausbot/bot-focus-core.mjs` (the runtime source of truth).
+- `bot.md` — bot definition (frontmatter + mission). Its `instructions`
+  block is the **only** copy of Harold's standing instructions;
+  `bot-focus` parses it at boot. Edit it here and nowhere else.
 - `avatars/harold-main.webp` — primary avatar (≤64 KB, square).
 - `skills/` — release-gating, chaptering, acquisition, wallet-ops.
 - `playbooks/sealed-release.md` — end-to-end sealed-release workflow.

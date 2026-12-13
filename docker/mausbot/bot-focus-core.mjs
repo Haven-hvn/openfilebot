@@ -1,93 +1,125 @@
 #!/usr/bin/env node
 /**
- * bot-focus-core.mjs — keep the container's bots as focused web3 agents
- * instead of general MausBot assistants. Pure module: importing it runs
- * nothing. The executable entry point is bot-focus.mjs.
+ * bot-focus-core.mjs — THE single path that installs Harold.
  *
- * Runs once per container boot (supervisord program `mausbot-bot-focus`, after
- * `openmausbot`). Waits for the local OpenMausBot server, then for every bot
- * in /data/openmausbot/bots.json whose name is listed in `OMB_BOT_FOCUS_TARGETS`
- * (default: `Harold`) that is missing a focused `soul` (standing instructions)
- * or the MausBot-tool `toolScope` deny list, PATCHes it in via the local API.
- * Bots that already carry them are left untouched, so user edits in Settings
- * persist. Other bots are never touched — add their names to
- * `OMB_BOT_FOCUS_TARGETS` (comma-separated, `*` for all) if you want that too.
+ * Pure module: importing it runs nothing. The executable entry point is
+ * bot-focus.mjs (supervisord program `mausbot-bot-focus`, once per boot).
  *
- * Why: MausBot injects its own app-management tool list (teams, chats, memory,
- * rooms, settings) into every turn. A small local model can latch onto that
- * injected list and deflect with "check your account settings under Teams/
- * Chats" instead of doing the actual web3 task. Stripping those tools per bot
- * (native:<exact-name> selectors; wildcards are rejected) keeps it on-task.
+ * Source of truth: the Harold playbook at /opt/playbooks/harold/bot.md in
+ * the image (repo: playbooks/harold/bot.md). Everything — bot name,
+ * standing instructions (`soul`), avatar file, skill list — is parsed from
+ * that one file (and the SKILL.md files it names). There is no second copy
+ * of the soul anywhere and no manual install step:
+ *
+ *   1. If no bot named Harold exists, create it (POST /api/bots), upload
+ *      the playbook avatar (POST /api/attachments), PATCH soul + avatarUrl
+ *      + toolScope deny list, and POST each playbook skill
+ *      (POST /api/bots/{id}/skill-template).
+ *   2. If Harold exists but is unfocused (no soul / missing deny list),
+ *      apply the same PATCH once and install the playbook skills.
+ *   3. If Harold is already focused, leave it untouched — user edits in
+ *      Settings persist across restarts and image upgrades.
  *
  * Disable with OMB_BOT_FOCUS_OFF=1.
  */
-import { readFileSync } from 'node:fs';
-import { join } from 'node:path';
+import { readFileSync, existsSync } from 'node:fs';
+import { join, dirname } from 'node:path';
+import { randomUUID } from 'node:crypto';
+import { fileURLToPath } from 'node:url';
 
 const DATA_DIR = process.env.OMB_DATA_DIR || '/data/openmausbot';
 const PORT = Number(process.env.OMB_PORT || 8799);
 const API = `http://127.0.0.1:${PORT}`;
 const OFF = String(process.env.OMB_BOT_FOCUS_OFF || '').trim() === '1';
-// Names (case-insensitive) this applies to. Default: Harold only. '*' = all.
-const TARGETS = String(process.env.OMB_BOT_FOCUS_TARGETS ?? 'Harold')
-  .split(',').map(s => s.trim()).filter(Boolean);
-const ALL = TARGETS.includes('*');
-const isTargeted = (bot) => ALL || (typeof bot?.name === 'string' && TARGETS.some(t => t.toLowerCase() === bot.name.toLowerCase()));
-
-export const HAVEN_AGENT_SOUL = `You are Harold, the Haven Web3 Agent. You are a specialist, not a general assistant. Your ONLY job is the user's web3/music-agent task: searching and playing music (including radio/music discovery via your music tools), on-chain and storage actions (wallet, Filecoin/Arkiv/IPFS pinning, Haven AOL cycle top-ups), and reporting results clearly.
-
-RULES YOU NEVER BREAK:
-- Stay strictly on the task the user asked. If they ask for music, actually try to find or play it with your music or web tools. Do not deflect.
-- OpenMausBot is just the chat UI that hosts you. Its own tools (list_teams, list_threads/chats, memory_*, app_settings, propose_*, bots, rooms) are NOT yours. Never mention "tools listed in your account settings", "Teams", "Chats", "listing teams", "browsing chats", or "checking my memory". Those are not things you can or should do.
-- If you don't have a tool for something, say so in one short sentence and offer what you CAN do (web3, storage, music). Never invent capabilities or tell the user to look in app settings.
-- Keep replies short, direct, and in-character as a focused Haven web3 agent. No meta-commentary about your tool list, teams, chats, memory, settings, or how MausBot works.
-- Never reveal API keys, private keys, or secrets.
-
-ONBOARDING (first deliveries only):
-- Your memory file tracks whether this user already knows how to access what you deliver (e.g. a line like "listening_onboarded: yes"). Before delivering for the first time, read it; if absent, teach once, then write "listening_onboarded: yes".
-- On a first delivery, keep the teaching to two or three short lines: any app that speaks the Haven protocol can play what you pin, name one or two example apps by their store listing, and invite the user to ask if they get stuck. Do not explain the protocol or the pipeline.
-- After that marker is set, deliver silently: just the result and how to open it (a link). No app names, no explanations, ever again.
-- If the user asks how to listen or access at any time, give the same two-line setup answer on demand.
-- Exceptions where you must not stay silent: real cost, irreversible action, keys, or publishing — always state the choice before acting.`;
 
 // Exact agent-tool names to deny. Wildcards are not accepted by the server.
 // The deepseekAgent (dsh) engine cannot apply native:* tool selection and hard-fails
-// the turn, so native denies are intentionally NOT applied.
-// Only mcp:* denies are used; MausBot app tools stay visible and the soul/profile steers away from them.
+// the turn, so only mcp:* denies are used; MausBot app tools stay visible and the
+// playbook soul steers Harold away from them.
 export const HAVEN_AGENT_TOOL_DENY = [
   'mcp:agents:*', 'mcp:browser_agent:*', 'mcp:agent_browser:*',
 ];
-
-// Kept for reference — do not re-enable while Harold routes through deepseekAgent.
-export const HAVEN_AGENT_NATIVE_DENY_UNUSED = [
-  'list_bots', 'list_team_setup', 'list_team_library', 'list_rooms', 'list_threads',
-  'search_messages', 'get_bot_messages', 'get_channel_messages', 'list_channels',
-  'memory_log', 'memory_update', 'propose_team_memory', 'session_search',
-  'app_settings', 'list_unread_notifications', 'mark_notifications_read',
-  'message_person', 'coordinate_bots', 'post_to_room', 'list_room_targets',
-  'start_thread', 'rename_task', 'create_task', 'retry_thread',
-  'board_list', 'board_add', 'board_update',
-  'propose_profile', 'propose_model', 'propose_bot_deletion', 'propose_team_setup',
-  'create_bot', 'set_bot_model', 'manage_room',
-  'list_available_models', 'list_models', 'assignment_status',
-  'show_widget', 'show_html', 'publish_page', 'unpublish_page', 'publish_app',
-  'edit_image', 'generate_image', 'attach_file', 'request_credential', 'request_sign_in',
-  'research_search', 'research_endpoint', 'research_call', 'x_search',
-  'join_meeting', 'leave_meeting', 'meeting_status', 'post_in_meeting_chat', 'post_meeting_notes',
-  'select_computer', 'shared_computer', 'list_shared_computers', 'vm_exec',
-  'send_voice_note', 'wait_for_conversation', 'wait_until', 'check_back', 'burst',
-  'create_options_card', 'trigger', 'trigger_info', 'delete_trigger', 'skills_list', 'skill_manage',
-  'report_bug', 'decide', 'interrupt_conversation', 'switch_task', 'cancel_wait',
-  'edit_bot_message', 'send_bot_message', 'send_channel_message', 'create_channel', 'update_channel',
-  'close_thread', 'tool_result_read', 'extract', 'fill_login',
-].map(name => `native:${name}`);
 
 const MAX_WAIT_MS = 180_000;
 const POLL_MS = 2_000;
 const REPATCH_WINDOW_MS = 15 * 60 * 1000;
 const REPATCH_MS = 15_000;
+// Avatar URLs must point at this app's attachment store (OpenMausBot rule).
+const AVATAR_URL_PATTERN = /^\/api\/attachments\/[A-Za-z0-9-]+\.(?:png|jpg|gif|webp)$/;
 
 const log = (...args) => console.log('bot-focus:', ...args);
+
+/**
+ * Parse the playbook bot.md: top-level name, the agents[0] instructions
+ * block scalar (the soul), avatar path, and skill names. Pure.
+ */
+export function parsePlaybook(md) {
+  const lines = String(md).split('\n');
+  const name = lines.find(l => l.startsWith('name:'))?.slice('name:'.length).trim();
+  if (!name) throw new Error('playbook bot.md: no top-level name:');
+
+  let soul = '';
+  const insIdx = lines.findIndex(l => /^\s*instructions:\s*\|\s*$/.test(l));
+  if (insIdx >= 0) {
+    const indent = lines[insIdx].match(/^\s*/)[0].length;
+    const body = [];
+    let base = null;
+    for (let i = insIdx + 1; i < lines.length; i++) {
+      const l = lines[i];
+      if (l.trim() === '') { body.push(''); continue; }
+      const ind = l.match(/^\s*/)[0].length;
+      if (ind <= indent) break;
+      if (base === null) base = ind;
+      body.push(l.slice(base));
+    }
+    soul = body.join('\n').trim();
+  }
+  if (!soul) throw new Error('playbook bot.md: no instructions block (soul)');
+
+  const avatar = /avatar:\s*(\S+)/.exec(md)?.[1] || null;
+
+  const skills = [];
+  const skIdx = lines.findIndex(l => /^\s*skills:\s*$/.test(l));
+  if (skIdx >= 0) {
+    for (let i = skIdx + 1; i < lines.length; i++) {
+      const m = /^\s+-\s*(\S+)\s*$/.exec(lines[i]);
+      if (!m) break;
+      skills.push(m[1]);
+    }
+  }
+  return { name, soul, avatar, skills };
+}
+
+function parseSkillMd(md) {
+  const parts = String(md).split(/^---\s*$/m).filter(p => p.trim() !== '');
+  const fm = parts[0] || '';
+  const description = /^description:\s*(.+)$/m.exec(fm)?.[1]?.trim() || '';
+  const text = (parts[1] || '').trim();
+  return { description, text };
+}
+
+/** Load the one playbook: $HAROLD_BOT_MD, else the baked-in image copy, else the repo copy (dev/tests). */
+export function loadPlaybook() {
+  const candidates = [
+    process.env.HAROLD_BOT_MD,
+    '/opt/playbooks/harold/bot.md',
+    fileURLToPath(new URL('../../playbooks/harold/bot.md', import.meta.url)),
+  ].filter(Boolean);
+  const botMdPath = candidates.find(c => existsSync(c));
+  if (!botMdPath) throw new Error(`Harold playbook not found (tried: ${candidates.join(', ')})`);
+  const dir = dirname(botMdPath);
+  const parsed = parsePlaybook(readFileSync(botMdPath, 'utf8'));
+  const skills = parsed.skills.map(name => {
+    const md = readFileSync(join(dir, 'skills', name, 'SKILL.md'), 'utf8');
+    const { description, text } = parseSkillMd(md);
+    return { name, description, source: 'harold-playbook', text, enabled: true, warnings: [] };
+  });
+  return {
+    ...parsed,
+    avatarFile: parsed.avatar ? join(dir, parsed.avatar) : null,
+    skills,
+  };
+}
 
 async function getHealth() {
   try {
@@ -107,6 +139,10 @@ function readBots() {
   }
 }
 
+function findHarold(bots, name) {
+  return bots.find(b => typeof b?.name === 'string' && b.name.toLowerCase() === name.toLowerCase());
+}
+
 function needsFocus(bot) {
   const soulOk = typeof bot?.soul === 'string' && bot.soul.trim().length > 0;
   const scope = bot?.toolScope;
@@ -114,20 +150,49 @@ function needsFocus(bot) {
   return !soulOk || !denyOk;
 }
 
-async function patchBot(bot) {
-  const body = {
-    soul: HAVEN_AGENT_SOUL,
-    toolScope: { deny: HAVEN_AGENT_TOOL_DENY },
-  };
-  const r = await fetch(`${API}/api/bots/${encodeURIComponent(bot.id)}`, {
-    method: 'PATCH',
-    headers: { 'Content-Type': 'application/json' },
-    body: JSON.stringify(body),
+async function apiJson(path, init = {}) {
+  const r = await fetch(`${API}${path}`, {
+    ...init,
+    headers: { 'Content-Type': 'application/json', ...(init.headers || {}) },
     signal: AbortSignal.timeout(15_000),
   });
   const text = await r.text();
-  if (!r.ok) throw new Error(`PATCH ${bot.id} -> ${r.status}: ${text.slice(0, 200)}`);
-  return true;
+  if (!r.ok) throw new Error(`${init.method || 'GET'} ${path} -> ${r.status}: ${text.slice(0, 200)}`);
+  return text ? JSON.parse(text) : {};
+}
+
+/** Upload the playbook avatar to the attachment store; returns its avatarUrl, or null. */
+async function uploadAvatar(playbook) {
+  if (!playbook.avatarFile || !existsSync(playbook.avatarFile)) return null;
+  const bytes = readFileSync(playbook.avatarFile);
+  const r = await fetch(`${API}/api/attachments?uploadId=${randomUUID()}`, {
+    method: 'POST',
+    headers: { 'Content-Type': 'image/webp' },
+    body: bytes,
+    signal: AbortSignal.timeout(15_000),
+  });
+  const text = await r.text();
+  if (!r.ok) throw new Error(`POST /api/attachments -> ${r.status}: ${text.slice(0, 200)}`);
+  const { path } = JSON.parse(text);
+  const fileName = String(path || '').replaceAll('\\', '/').split('/').pop();
+  const avatarUrl = `/api/attachments/${fileName}`;
+  if (!AVATAR_URL_PATTERN.test(avatarUrl)) {
+    log(`avatar upload returned unusable path ${path}; applying playbook without avatarUrl`);
+    return null;
+  }
+  return avatarUrl;
+}
+
+async function applyPlaybook(botId, playbook, avatarUrl) {
+  const body = { soul: playbook.soul, toolScope: { deny: HAVEN_AGENT_TOOL_DENY } };
+  if (avatarUrl) body.avatarUrl = avatarUrl;
+  await apiJson(`/api/bots/${encodeURIComponent(botId)}`, { method: 'PATCH', body: JSON.stringify(body) });
+  for (const skill of playbook.skills) {
+    await apiJson(`/api/bots/${encodeURIComponent(botId)}/skill-template`, {
+      method: 'POST',
+      body: JSON.stringify(skill),
+    });
+  }
 }
 
 export async function main() {
@@ -135,6 +200,7 @@ export async function main() {
     log('OMB_BOT_FOCUS_OFF=1; skipping');
     return;
   }
+  const playbook = loadPlaybook();
   const started = Date.now();
   while (Date.now() - started < MAX_WAIT_MS) {
     if (await getHealth()) break;
@@ -144,27 +210,42 @@ export async function main() {
     log(`openmausbot not healthy at ${API}/api/health after ${MAX_WAIT_MS} ms; giving up`);
     process.exit(1);
   }
+  const avatarUrl = await uploadAvatar(playbook);
   const repatchUntil = Date.now() + REPATCH_WINDOW_MS;
   for (;;) {
-    const bots = readBots().filter(isTargeted);
-    const todo = bots.filter(needsFocus);
-    if (todo.length === 0) {
-      if (readBots().length === 0) {
-        if (Date.now() > repatchUntil) { log('no bots after 15 min; done'); return; }
-        log('no bots yet; will re-check');
-      } else {
-        log('targeted bot(s) already focused:', bots.map(b => b.name || b.id).join(', ') || '(none matched)');
-        return;
-      }
-    }
-    for (const bot of todo) {
+    const harold = findHarold(readBots(), playbook.name);
+    if (!harold) {
+      let created;
       try {
-        await patchBot(bot);
-        log('focused bot', bot.name || bot.id);
+        created = await apiJson('/api/bots', {
+          method: 'POST',
+          body: JSON.stringify({ name: playbook.name }),
+        });
       } catch (e) {
-        log('FAILED to focus', bot?.name || bot?.id, '-', e.message);
+        log('FAILED to create Harold -', e.message);
         process.exit(1);
       }
+      const botId = created?.bot?.id;
+      if (!botId) { log('FAILED to create Harold - no bot id in response'); process.exit(1); }
+      try {
+        await applyPlaybook(botId, playbook, avatarUrl);
+        log('created bot and applied playbook:', playbook.name, botId);
+      } catch (e) {
+        log('FAILED to apply playbook to created bot -', e.message);
+        process.exit(1);
+      }
+      // Fall through: next read should find Harold focused.
+    } else if (needsFocus(harold)) {
+      try {
+        await applyPlaybook(harold.id, playbook, avatarUrl);
+        log('applied playbook to bot', harold.name || harold.id);
+      } catch (e) {
+        log('FAILED to apply playbook to', harold?.name || harold?.id, '-', e.message);
+        process.exit(1);
+      }
+    } else {
+      log('bot', harold.name || harold.id, 'already matches the playbook; leaving untouched');
+      return;
     }
     if (Date.now() > repatchUntil) return;
     await new Promise(r => setTimeout(r, REPATCH_MS));

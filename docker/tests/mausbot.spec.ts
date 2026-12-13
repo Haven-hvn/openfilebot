@@ -193,7 +193,9 @@ describe('bot-focus import gate', () => {
   it('imports without running main (no health poll, no exit)', async () => {
     const mod = await import('../mausbot/bot-focus-core.mjs')
     expect(typeof mod.main).toBe('function')
-    expect(mod.HAVEN_AGENT_SOUL).toContain('Harold')
+    // The playbook is the sole source of Harold's soul — no second copy in code.
+    expect(mod.loadPlaybook().soul).toContain('You are Harold')
+    expect(mod.parsePlaybook).toBeTypeOf('function')
     // deepseekAgent (dsh) hard-fails on native:* denies, so only mcp:* tools are denied.
     expect(mod.HAVEN_AGENT_TOOL_DENY).toContain('mcp:agents:*')
     expect(mod.HAVEN_AGENT_TOOL_DENY.every(name => name.startsWith('mcp:'))).toBe(true)

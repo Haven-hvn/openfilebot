@@ -338,10 +338,7 @@ chown -R maus:maus /data/logs /data/keys /data/dsh /data/home \
   "$OMB_DATA_DIR" /data/openmausbot-home
 
 if [ -f /opt/playbooks/harold/bot.md ]; then
-  log "Harold playbook available at /opt/playbooks/harold (bot.md + avatars/ + skills/)."
-  log "To install Harold: create a bot named 'Harold' on the Haven Web3 (dsh) engine"
-  log "and upload /opt/playbooks/harold/avatars/harold-main.webp; focused standing"
-  log "instructions are then applied automatically by the bot-focus service."
+  log "Harold playbook at /opt/playbooks/harold/bot.md — bot-focus applies it on boot (sole install path)."
 fi
 
 log "starting supervisor tree..."

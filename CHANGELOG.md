@@ -1,5 +1,16 @@
 # Changelog
 
+## Unreleased — 2026-12-12
+
+- chore(deps): upgrade harness train to dsh 0.3.0-rc.1 (cordis 4.2.0,
+  schemastery 3.20.0)
+  - Bump every `@deepseek-ai/dsh-*` peer/devDependency, the
+    `@deepseek-ai/dsh` CLI pin (`Dockerfile`, `Dockerfile.mausbot`,
+    `native/README.md`), and `cordis`/`schemastery` to their stable
+    `4.2.0` / `3.20.0` releases.
+- chore(deps): bump OpenMausBot base to v0.1.205
+  (`ghcr.io/milind-soni/openmausbot@sha256:9a4bc972…`).
+
 ## Unreleased — 2026-12-11
 
 - chore(deps): upgrade harness train to dsh 0.3.0-alpha.1 (cordis

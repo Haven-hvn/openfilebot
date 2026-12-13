@@ -10,8 +10,8 @@
 # All state lives in /data. See docker/README.md for run instructions.
 # Pin the base by digest so an upstream `:latest` move cannot silently change
 # MausBot beneath a released image. Override with --build-arg OMB_IMAGE=... to
-# move to a newer verified MausBot (this digest is v0.1.196, verified 2026-12-05).
-ARG OMB_IMAGE=ghcr.io/milind-soni/openmausbot@sha256:d4b13eccce7c7c15e3bac64877b5804a80b541de9fda1160342d928ebafddec4
+# move to a newer verified MausBot (this digest is v0.1.205, verified 2026-12-12).
+ARG OMB_IMAGE=ghcr.io/milind-soni/openmausbot@sha256:9a4bc972fec2494dba10f2de691a887df009334838ee283e8e3b87cd955d7ba4
 FROM ${OMB_IMAGE}
 
 USER root
@@ -63,7 +63,7 @@ RUN case "${TARGETARCH}" in \
 # plugin's @deepseek-ai/dsh-* peers against this runtime version at
 # `dsh plugin add` and profile boot, so this pin must equal the stack's peers.
 RUN npm i -g --allow-scripts=@deepseek-ai/dsh-subprocess-local,koffi,node-pty,protobufjs \
-      @deepseek-ai/dsh@0.3.0-alpha.1 pnpm@11.7.0 \
+      @deepseek-ai/dsh@0.3.0-rc.1 pnpm@11.7.0 \
     && npm cache clean --force
 
 # Agent helper runtime: keys.mjs (--no-xmtp) needs only viem.

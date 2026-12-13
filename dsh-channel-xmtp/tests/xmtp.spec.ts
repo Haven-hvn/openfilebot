@@ -694,10 +694,19 @@ describe('exactly-once across restarts', () => {
   it('a restart never re-sends output already sent', async () => {
     const tmp = await tempDir()
     try {
-      const { world, conversation } = await harness({ outboxPath: tmp.path })
+      const { world, conversation, agent } = await harness({ outboxPath: tmp.path })
       world.onValue!(inbound())
       await vi.waitFor(() => { expect(conversation.sent).toEqual(['agent reply']) })
-      await vi.waitFor(async () => { expect((await readState(tmp.path)).cursors).toHaveLength(1) })
+      // Wait for the FINAL cursor (the closed turn), not merely "a" cursor:
+      // the first flush of a turn persists a seeded cursor mid-turn, and a
+      // restart off that stale value legitimately replays the turn (see the
+      // crash-between-commit-and-send test below).
+      const lastTurnEnd = Number((await (await agent()).session.snapshotEvents()
+        .findLast(event => event.type === 'turn/end'))!.seq)
+      await vi.waitFor(async () => {
+        const state = await readState(tmp.path)
+        expect(state.cursors).toEqual([['conv-1', lastTurnEnd]])
+      })
 
       await restart()
       runtime().scheduleFlush('conv-1')

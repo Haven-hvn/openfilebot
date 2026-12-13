@@ -105,6 +105,16 @@ For phone/other-device pairing, publish `8799` on the host LAN interface and set
 - **DeepSeek Harness (`@deepseek-ai/dsh`)** `acp` profile preloaded with 15 web3 plugins: `dsh-wallet`, `dsh-wallet-ethereum`, `dsh-wallet-tools`, `dsh-treasury`, `dsh-storage-synapse`, `dsh-arkiv`, `dsh-erc8004`, `dsh-bankr-launch`, `dsh-haven-aol`, `dsh-persona`, `dsh-tool-prowlarr`, `dsh-tool-download`, `dsh-observatory`, `dsh-exactly-once`, `dsh-agent-herald`.
 - **Media pipeline**: Prowlarr (pre-seeded public indexers), `qbittorrent-nox`, `yt-dlp`, `ffmpeg`, `python3-mutagen`.
 
+## Installing Harold (playbook)
+
+The image bakes in the Harold playbook at `/opt/playbooks/harold`
+(`bot.md`, `avatars/harold-main.webp`, `skills/*/SKILL.md` — source in
+`playbooks/harold/`). It is configuration only and is **not** silently
+auto-applied: first-boot logs print the install steps. Create a bot named
+**Harold** on the Haven Web3 (dsh) engine and upload the avatar; the
+bot-focus service applies the focused standing instructions automatically.
+See `playbooks/harold/README.md`.
+
 ## Security & testnet posture
 
 - **Hot wallets**: keys live in `/data/keys` (`0600`) and are managed by the agent. Refuses to instantiate without `ACCEPT_HOT_WALLET_RISK=yes`. Bring your own key with `-e AGENT_EVM_KEY=0x...` (64 hex chars).

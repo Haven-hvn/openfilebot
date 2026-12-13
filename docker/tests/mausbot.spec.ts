@@ -1,4 +1,4 @@
-import { existsSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
+import { existsSync, mkdtempSync, readFileSync, rmSync, statSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { afterEach, describe, expect, it } from 'vitest'
@@ -240,5 +240,35 @@ describe('acp-stdout-guard', () => {
       const patch = readFileSync(new URL(rel, import.meta.url), 'utf8')
       expect(patch).toMatch(/- id: session-log-deepseek\n  config:\n    enabled: false/)
     }
+  })
+})
+
+describe('harold playbook', () => {
+  const pb = new URL('../../playbooks/harold/', import.meta.url)
+
+  it('ships bot.md whose referenced avatar and skills all exist', () => {
+    const botMd = readFileSync(new URL('bot.md', pb), 'utf8')
+    expect(botMd).toMatch(/^---\nbotmrr: 2\nname: Harold\n/)
+    expect(botMd).toContain('avatar: avatars/harold-main.webp')
+    for (const skill of ['release-gating', 'chaptering', 'acquisition', 'wallet-ops']) {
+      expect(botMd).toContain(`- ${skill}`)
+      const skillMd = readFileSync(new URL(`skills/${skill}/SKILL.md`, pb), 'utf8')
+      expect(skillMd).toContain(`name: ${skill}`)
+    }
+  })
+
+  it('keeps avatar within the 64KB playbook limit', () => {
+    const avatar = new URL('avatars/harold-main.webp', pb)
+    expect(existsSync(avatar)).toBe(true)
+    expect(statSync(avatar).size).toBeLessThanOrEqual(64 * 1024)
+    // WebP RIFF header.
+    expect(readFileSync(avatar).subarray(0, 4).toString()).toBe('RIFF')
+  })
+
+  it('bakes the playbook into the image and announces it at first boot', () => {
+    const dockerfile = readFileSync(new URL('../Dockerfile.mausbot', import.meta.url), 'utf8')
+    expect(dockerfile).toContain('COPY playbooks/ /opt/playbooks/')
+    const entrypoint = readFileSync(new URL('../mausbot/entrypoint.sh', import.meta.url), 'utf8')
+    expect(entrypoint).toContain('/opt/playbooks/harold/bot.md')
   })
 })

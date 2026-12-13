@@ -160,6 +160,12 @@ jobs:
           done
           test "$qbit_ok" = "1"
 
+          # Verify the Harold playbook is baked into the image.
+          docker exec smoke test -f /opt/playbooks/harold/bot.md
+          docker exec smoke test -f /opt/playbooks/harold/avatars/harold-main.webp
+          docker exec smoke test -f /opt/playbooks/harold/skills/release-gating/SKILL.md
+          docker exec smoke sh -c 'test $(stat -c%s /opt/playbooks/harold/avatars/harold-main.webp) -le 65536'
+
           # Verify `openmausbot pair` works from docker exec (root -> maus drop).
           pair_out=$(docker exec smoke openmausbot pair)
           echo "$pair_out" | grep -q '/pair#code='

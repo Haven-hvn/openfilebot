@@ -71,6 +71,13 @@ The two SDKs are optional peers: every package loads, mounts, and tests
 without them (lazy imports with actionable errors; tests substitute
 `internals.*` seams).
 
+The MausBot GUI image (`docker/Dockerfile.mausbot`, published as
+`havencto/openfilebot-mausbot`) runs this whole stack behind OpenMausBot.
+It also bakes in the distributable **Harold playbook**
+([`playbooks/harold/`](./playbooks/harold/README.md) — bot definition,
+avatar, and skills; configuration only, no executable code) at
+`/opt/playbooks/harold`.
+
 ## Prerequisites
 
 - **Storage stack** (`dsh-treasury` only): the profile must mount `storage`,

@@ -17,12 +17,16 @@
  *      (POST /api/bots/{id}/skill-template).
  *   2. If Harold exists but is unfocused (no soul / missing deny list),
  *      apply the same PATCH once and install the playbook skills.
- *   3. If Harold is already focused, leave it untouched — user edits in
+ *   3. If Harold is focused but has no icon and none was ever linked by
+ *      this module (stamp `$OMB_DATA_DIR/.harold-avatar-url`), upload and
+ *      PATCH just the avatarUrl. A cleared icon is a user edit and stays
+ *      cleared once the stamp records a prior link.
+ *   4. If Harold is already complete, leave it untouched — user edits in
  *      Settings persist across restarts and image upgrades.
  *
  * Disable with OMB_BOT_FOCUS_OFF=1.
  */
-import { readFileSync, existsSync } from 'node:fs';
+import { readFileSync, writeFileSync, existsSync } from 'node:fs';
 import { join, dirname } from 'node:path';
 import { randomUUID } from 'node:crypto';
 import { fileURLToPath } from 'node:url';
@@ -143,11 +147,14 @@ function findHarold(bots, name) {
   return bots.find(b => typeof b?.name === 'string' && b.name.toLowerCase() === name.toLowerCase());
 }
 
-function needsFocus(bot) {
+/** What the playbook still has to write on an existing Harold, if anything. Pure. */
+export function playbookGaps(bot, appliedAvatarUrl) {
   const soulOk = typeof bot?.soul === 'string' && bot.soul.trim().length > 0;
   const scope = bot?.toolScope;
   const denyOk = Array.isArray(scope?.deny) && scope.deny.includes('mcp:agents:*');
-  return !soulOk || !denyOk;
+  // A cleared icon is a user edit: only fill an empty one this module never wrote.
+  const avatarMissing = !bot?.avatarUrl && !appliedAvatarUrl;
+  return { soulMissing: !soulOk, denyMissing: !denyOk, avatarMissing };
 }
 
 async function apiJson(path, init = {}) {
@@ -195,6 +202,24 @@ async function applyPlaybook(botId, playbook, avatarUrl) {
   }
 }
 
+const AVATAR_STAMP = join(DATA_DIR, '.harold-avatar-url');
+
+function readAppliedAvatar() {
+  try {
+    return readFileSync(AVATAR_STAMP, 'utf8').trim() || null;
+  } catch {
+    return null;
+  }
+}
+
+function writeAppliedAvatar(url) {
+  try {
+    if (url) writeFileSync(AVATAR_STAMP, `${url}\n`);
+  } catch (e) {
+    log(`could not record avatar stamp (${e.message}); continuing`);
+  }
+}
+
 export async function main() {
   if (OFF) {
     log('OMB_BOT_FOCUS_OFF=1; skipping');
@@ -210,7 +235,7 @@ export async function main() {
     log(`openmausbot not healthy at ${API}/api/health after ${MAX_WAIT_MS} ms; giving up`);
     process.exit(1);
   }
-  const avatarUrl = await uploadAvatar(playbook);
+  let appliedAvatar = readAppliedAvatar();
   const repatchUntil = Date.now() + REPATCH_WINDOW_MS;
   for (;;) {
     const harold = findHarold(readBots(), playbook.name);
@@ -228,24 +253,51 @@ export async function main() {
       const botId = created?.bot?.id;
       if (!botId) { log('FAILED to create Harold - no bot id in response'); process.exit(1); }
       try {
-        await applyPlaybook(botId, playbook, avatarUrl);
+        const url = await uploadAvatar(playbook);
+        await applyPlaybook(botId, playbook, url);
+        appliedAvatar = url ?? appliedAvatar;
+        writeAppliedAvatar(url);
         log('created bot and applied playbook:', playbook.name, botId);
       } catch (e) {
         log('FAILED to apply playbook to created bot -', e.message);
         process.exit(1);
       }
       // Fall through: next read should find Harold focused.
-    } else if (needsFocus(harold)) {
-      try {
-        await applyPlaybook(harold.id, playbook, avatarUrl);
-        log('applied playbook to bot', harold.name || harold.id);
-      } catch (e) {
-        log('FAILED to apply playbook to', harold?.name || harold?.id, '-', e.message);
-        process.exit(1);
-      }
     } else {
-      log('bot', harold.name || harold.id, 'already matches the playbook; leaving untouched');
-      return;
+      const gaps = playbookGaps(harold, appliedAvatar);
+      if (gaps.soulMissing || gaps.denyMissing) {
+        try {
+          const url = await uploadAvatar(playbook);
+          await applyPlaybook(harold.id, playbook, url);
+          appliedAvatar = url ?? appliedAvatar;
+          writeAppliedAvatar(url);
+          log('applied playbook to bot', harold.name || harold.id);
+        } catch (e) {
+          log('FAILED to apply playbook to', harold?.name || harold?.id, '-', e.message);
+          process.exit(1);
+        }
+      } else if (gaps.avatarMissing && playbook.avatarFile && existsSync(playbook.avatarFile)) {
+        try {
+          const url = await uploadAvatar(playbook);
+          if (!url) {
+            log('playbook has no usable avatar; leaving icon untouched');
+            return;
+          }
+          await apiJson(`/api/bots/${encodeURIComponent(harold.id)}`, {
+            method: 'PATCH',
+            body: JSON.stringify({ avatarUrl: url }),
+          });
+          appliedAvatar = url;
+          writeAppliedAvatar(url);
+          log('linked playbook avatar to bot', harold.name || harold.id);
+        } catch (e) {
+          log('FAILED to link avatar to', harold?.name || harold?.id, '-', e.message);
+          process.exit(1);
+        }
+      } else {
+        log('bot', harold.name || harold.id, 'already matches the playbook; leaving untouched');
+        return;
+      }
     }
     if (Date.now() > repatchUntil) return;
     await new Promise(r => setTimeout(r, REPATCH_MS));

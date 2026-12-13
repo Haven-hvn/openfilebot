@@ -8,6 +8,12 @@ import {
   stripImportFromNodeOptions,
 } from '../mausbot/acp-stdout-guard.mjs'
 import {
+  HAVEN_AGENT_TOOL_DENY,
+  loadPlaybook,
+  parsePlaybook,
+  playbookGaps,
+} from '../mausbot/bot-focus-core.mjs'
+import {
   buildInitialOpenMausBotConfig,
   formatModelEnv,
   resolveDefaultModelId,
@@ -200,6 +206,38 @@ describe('bot-focus import gate', () => {
     expect(mod.HAVEN_AGENT_TOOL_DENY).toContain('mcp:agents:*')
     expect(mod.HAVEN_AGENT_TOOL_DENY.every(name => name.startsWith('mcp:'))).toBe(true)
   }, 10_000)
+})
+
+describe('bot-focus avatar backfill', () => {
+  const focused = {
+    soul: 'You are Harold',
+    toolScope: { deny: ['mcp:agents:*'] },
+    avatarUrl: '/api/attachments/a.webp',
+  }
+
+  it('leaves a complete bot alone', () => {
+    expect(playbookGaps(focused, null)).toEqual({
+      soulMissing: false, denyMissing: false, avatarMissing: false,
+    })
+  })
+
+  it('backfills an icon on a focused bot the module never linked one to', () => {
+    const gaps = playbookGaps({ ...focused, avatarUrl: null }, null)
+    expect(gaps.avatarMissing).toBe(true)
+    expect(gaps.soulMissing).toBe(false)
+    expect(gaps.denyMissing).toBe(false)
+  })
+
+  it('treats a cleared icon as a user edit once one was linked', () => {
+    expect(playbookGaps({ ...focused, avatarUrl: null }, '/api/attachments/a.webp')
+      .avatarMissing).toBe(false)
+  })
+
+  it('still reports soul and deny gaps on an unfocused bot', () => {
+    expect(playbookGaps({ name: 'Harold' }, null)).toEqual({
+      soulMissing: true, denyMissing: true, avatarMissing: true,
+    })
+  })
 })
 
 describe('acp-stdout-guard', () => {

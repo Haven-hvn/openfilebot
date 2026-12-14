@@ -357,7 +357,8 @@ export async function main() {
               await apiJson(`/api/bots/${encodeURIComponent(existing.id)}`, {
                 method: 'PATCH',
                 body: JSON.stringify({
-                  modelSelection: { instanceId: playbook.instanceId, model: defaultModel },
+                  // Rebinding swaps the harness only; keep the bot's current model choice.
+                  modelSelection: { instanceId: playbook.instanceId, model: existing.modelSelection?.model || defaultModel },
                 }),
               });
               log(`rebound ${existing.name} modelSelection to isolated harness ${playbook.instanceId}`);

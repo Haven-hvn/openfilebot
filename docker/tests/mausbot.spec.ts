@@ -44,12 +44,25 @@ describe('seed-openmausbot', () => {
     expect(resolveDefaultModelId({
       MODEL_BASE_URL: 'https://example.invalid/v1',
       MODEL_ID: 'solar-pro2',
+      MODEL_ENV_FILE: join(makeTempDir(), 'absent.env'),
     })).toBe('spark/solar-pro2')
   })
 
   it('falls back to deepseek-official when MODEL_BASE_URL is absent', () => {
-    expect(resolveDefaultModelId({})).toBe('deepseek-official/deepseek-v4-flash')
-    expect(resolveDefaultModelId({ MODEL_ID: 'deepseek-v4-pro' })).toBe('deepseek-official/deepseek-v4-pro')
+    const absent = join(makeTempDir(), 'absent.env')
+    expect(resolveDefaultModelId({ MODEL_ENV_FILE: absent })).toBe('deepseek-official/deepseek-v4-flash')
+    expect(resolveDefaultModelId({ MODEL_ENV_FILE: absent, MODEL_ID: 'deepseek-v4-pro' })).toBe('deepseek-official/deepseek-v4-pro')
+  })
+
+  it('reads persisted MODEL_* from model.env when env vars are absent', () => {
+    const file = join(makeTempDir(), 'model.env')
+    writeFileSync(file, "MODEL_BASE_URL='https://api.example.invalid/v1'\nMODEL_ID='qwen/test-model'\n")
+    expect(resolveDefaultModelId({ MODEL_ENV_FILE: file })).toBe('spark/qwen/test-model')
+    expect(resolveDefaultModelId({
+      MODEL_ENV_FILE: file,
+      MODEL_BASE_URL: 'https://override.invalid/v1',
+      MODEL_ID: 'other',
+    })).toBe('spark/other')
   })
 
   it('builds an OpenMausBot config with deepseek wrapper and zero secrets', () => {

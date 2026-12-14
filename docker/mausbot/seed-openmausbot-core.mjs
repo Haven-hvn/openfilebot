@@ -73,14 +73,32 @@ export function writeModelEnv(filePath, env = process.env) {
 
 /**
  * Derive the initial `<provider>/<model>` picker id matching `profile.acp.patch.yml`.
+ * Supervisor-spawned processes lack the container's MODEL_* env; the entrypoint
+ * persists them to /data/keys/model.env (0600), so read that as fallback.
  */
 export function resolveDefaultModelId(env = process.env) {
-  const baseUrl = String(env.MODEL_BASE_URL ?? '').trim();
-  const modelId = String(env.MODEL_ID ?? '').trim();
+  const persisted = readPersistedModelEnv(String(env.MODEL_ENV_FILE ?? '').trim() || '/data/keys/model.env');
+  const baseUrl = String(env.MODEL_BASE_URL ?? persisted.MODEL_BASE_URL ?? '').trim();
+  const modelId = String(env.MODEL_ID ?? persisted.MODEL_ID ?? '').trim();
   if (baseUrl) {
     return `spark/${modelId || 'default'}`;
   }
   return `deepseek-official/${modelId || 'deepseek-v4-flash'}`;
+}
+
+function readPersistedModelEnv(path) {
+  const out = {};
+  let text;
+  try {
+    text = readFileSync(path, 'utf8');
+  } catch {
+    return out;
+  }
+  for (const line of text.split(/\r?\n/)) {
+    const m = /^(?:export\s+)?([A-Za-z_][A-Za-z0-9_]*)=(.*)$/.exec(line.trim());
+    if (m) out[m[1]] = m[2].trim().replace(/^(['"])([\s\S]*)\1$/, '$2');
+  }
+  return out;
 }
 
 /**

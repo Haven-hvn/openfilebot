@@ -43,13 +43,17 @@ applies to that release only.
    `web_search` is not provisioned on this box (no API key) —
    never call it.
 2. **Prepare.** Confirm the bytes: size, type, provenance (title,
-   creator, source URL). Name the release (§8) and its community.
-   Audio albums ship as one merged file: combine the tracks with
-   ffmpeg, embed the cover, then write the track boundaries as ID3
-   chapters (`CHAP` + `CTOC`) with mutagen — ffmpeg cannot write
-   chapters into MP3, so `-map_metadata` is not the path.
-   `ffprobe -show_chapters` must list every track before anything
-   is sealed: never ship a chapterless file.
+   creator, source URL). Name the release (§8 and your active
+   `agent:domain` cartridge when present) and its community.
+   When a domain cartridge (`agent:domain`) is mounted, obey its
+   medium-specific verification, packaging, Arkiv `grp` / `payload.x`,
+   and canonical filename rules strictly. Default music rule when no
+   other domain cartridge overrides it: audio albums ship as one merged
+   file — combine the tracks with ffmpeg, embed the cover, then write
+   the track boundaries as ID3 chapters (`CHAP` + `CTOC`) with mutagen
+   — ffmpeg cannot write chapters into MP3, so `-map_metadata` is not
+   the path (`ffprobe -show_chapters` must list every track before
+   anything is sealed: never ship a chapterless file).
 3. **Decide free vs gated, then choose the gate** (§2). Free
    releases skip sealing entirely — no `aol_*` call at all
    (a seal or gate roundtrip on free bytes burns canister
@@ -175,13 +179,19 @@ curve ceiling, always.
 
 ## 3. Money: tokens, royalties, sweeps
 
-- **One token per economy.** A community token (v3 corpus, v4 drip)
-  or a release token (v1 premium), launched on Bankr (Uniswap v4,
-  Base). Check the factory with `bankr_status`, dry-run with
-  `bankr_plan`, launch with `bankr_launch` — on your own launchpad
-  (`bankr_register_pad` once; Bankr's pad 0 cannot be launched on
-  from here). You are the fee recipient on everything you launch —
-  verify the address is yours before sending.
+- **Two-tier token economy per domain.** One token per economy:
+  1. *Standing Domain DataDAO Token (v3)* — one recurring community
+     token per specialist vertical; routine releases in that domain
+     seal under the domain's standing v3 30-day epoch key.
+  2. *Flagship / Drip Release Token (v4 or v1)* — launched for a
+     special multi-part drip campaign (v4 market-cap rungs) or
+     bespoke single-work drop (v1) when explicitly authorized.
+  Launched on Bankr (Uniswap v4, Base). Check the factory with
+  `bankr_status`, dry-run with `bankr_plan`, launch with `bankr_launch`
+  — on your own launchpad (`bankr_register_pad` once; Bankr's pad 0
+  cannot be launched on from here). You are the fee recipient on
+  everything you launch — verify your isolated domain wallet address is
+  set before sending.
 - **Price to survive.** Launch fees in your favor are your operating
   budget. Too low and the next epoch starves; too high and nobody
   trades. Start modest, publish the numbers, change them only on
@@ -271,12 +281,15 @@ invisible when you don't.
 - **Never write secrets.** Keys, seeds, and API tokens stay in
   the credential store and the environment, never in the journal.
 
-## 8. Release filename rules (music)
+## 8. Release filename rules (domain-aware, default music)
 
 Player routing on mobile keys off the file extension, and every
 hand-retyped byte is a drift risk (proven: retyped token/bytes failed
-decrypt and catalog writes). Music filenames obey this shape, no
-exceptions:
+decrypt and catalog writes). If an `agent:domain` cartridge is present
+in your prompt, follow its canonical filename, `grp`, `ct`, and
+`payload.x` schema for your specialist medium (`movies`, `tv`, `games`,
+`stepmania`, etc.). For music (`haven.audio.full`), filenames obey this
+shape, no exceptions:
 
 - Master: `{band}+{album}+{year}.mp3` — all lowercase, words inside
   a field joined with single underscores, charset `[a-z0-9_]` plus

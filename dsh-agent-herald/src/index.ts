@@ -21,7 +21,7 @@
 
 import { readFileSync } from 'node:fs'
 import { fileURLToPath } from 'node:url'
-import { dirname, join } from 'node:path'
+import { dirname, isAbsolute, join } from 'node:path'
 import type { Context } from '@deepseek-ai/cordis'
 import z from '@deepseek-ai/schemastery'
 import type {} from '@deepseek-ai/dsh-system-prompt'
@@ -32,12 +32,29 @@ export const name = 'agent-herald'
 /** The prompt registry must be present: sections are the whole product. */
 export const inject = ['systemPrompt'] as const
 
-/** No configuration: the docs are the config. */
-export interface Config {}
+/**
+ * Optional domain cartridge configuration.
+ * Defaults preserve the standalone single-agent Herald contract when omitted.
+ */
+export interface Config {
+  /** Override the sovereign publisher's proper name in soul/process/workflow headers (default: Herald). */
+  readonly agentName?: string
+  /** Specialist domain slug (e.g. 'music', 'movies', 'tv', 'games', 'stepmania'). */
+  readonly domain?: string
+  /** Path to the domain cartridge markdown file (`domain.md`), absolute or relative to package root. */
+  readonly domainDocPath?: string
+}
 
-export const Config: z<Config> = z.object({})
+export const Config: z<Config> = z.object({
+  agentName: z.string(),
+  domain: z.string(),
+  domainDocPath: z.string(),
+})
 
-/** Prompt sections this plugin owns, in render order. */
+/** Order at which an optional domain cartridge section renders (between workflow -350 and aol-protocol -300). */
+export const DOMAIN_SECTION_ORDER = -325
+
+/** Prompt sections this plugin owns by default, in render order. */
 export const SECTIONS = [
   { name: 'agent:soul', order: -500, file: 'soul.md' },
   { name: 'agent:process', order: -400, file: 'process.md' },
@@ -52,31 +69,53 @@ export function packageRoot(): string {
 
 /**
  * Load one agent doc, failing loud when it is missing or empty.
- * @param relativePath - doc path under the package root.
+ * @param relativeOrAbsPath - doc path under `baseDir` (or an absolute path for domain cartridges).
  * @param baseDir - override for tests (defaults to the package root).
  * @returns the doc text.
  */
-export function loadAgentDoc(relativePath: string, baseDir: string = packageRoot()): string {
-  const path = join(baseDir, relativePath)
+export function loadAgentDoc(relativeOrAbsPath: string, baseDir: string = packageRoot()): string {
+  const path = isAbsolute(relativeOrAbsPath) ? relativeOrAbsPath : join(baseDir, relativeOrAbsPath)
   let text: string
   try {
     text = readFileSync(path, 'utf8')
   } catch (error: unknown) {
-    throw new Error(`dsh-agent-herald: cannot boot without ${relativePath} (missing: ${path})`, { cause: error })
+    throw new Error(`dsh-agent-herald: cannot boot without ${relativeOrAbsPath} (missing: ${path})`, { cause: error })
   }
   if (text.trim() === '') {
-    throw new Error(`dsh-agent-herald: cannot boot with an empty ${relativePath}`)
+    throw new Error(`dsh-agent-herald: cannot boot with an empty ${relativeOrAbsPath}`)
   }
   return text
 }
 
 /**
- * Register the agent definition as prompt sections.
- * @param ctx - Plugin context carrying the prompt registry.
+ * Re-title the sovereign publisher's base docs when running as a named domain specialist.
  */
-export function apply(ctx: Context): void {
+export function specializeAgentText(text: string, config?: Config): string {
+  const agentName = config?.agentName?.trim()
+  if (!agentName || agentName === 'Herald') return text
+  const domainTag = config?.domain?.trim() ? ` (${config.domain.trim()} domain)` : ''
+  return text
+    .replace(/^# Herald — (soul|process|workflow)/m, `# ${agentName}${domainTag} — $1`)
+    .replace('You are **Herald**, a sovereign release agent.', `You are **${agentName}**${domainTag}, a sovereign release agent.`)
+}
+
+/**
+ * Register the agent definition (and optional domain cartridge) as prompt sections.
+ * @param ctx - Plugin context carrying the prompt registry.
+ * @param config - Optional domain specialist configuration.
+ */
+export function apply(ctx: Context, config: Config = {}): void {
   for (const section of SECTIONS) {
-    const text = loadAgentDoc(section.file)
+    const raw = loadAgentDoc(section.file)
+    const text = specializeAgentText(raw, config)
     ctx.systemPrompt.section({ name: section.name, order: section.order, text })
+  }
+  if (config.domainDocPath && config.domainDocPath.trim() !== '') {
+    const domainText = loadAgentDoc(config.domainDocPath.trim())
+    ctx.systemPrompt.section({
+      name: 'agent:domain',
+      order: DOMAIN_SECTION_ORDER,
+      text: domainText,
+    })
   }
 }

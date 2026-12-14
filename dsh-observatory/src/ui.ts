@@ -216,6 +216,7 @@ footer { border-top: 1px solid var(--line-strong); background: var(--surface-dee
     <div class="mast-right">
       <span class="xmtp" id="xmtp-ind" title="xmtp state"><span class="pip"></span><span id="xmtp-label">xmtp</span></span>
       <span class="seal-mark">read-only · redacted</span>
+      <nav class="chips" id="domains" aria-label="domain" style="display:none"></nav>
       <nav class="chips" id="since" aria-label="window">
         <button data-since="24h">24h</button>
         <button data-since="7d" class="active">7d</button>
@@ -234,14 +235,15 @@ footer { border-top: 1px solid var(--line-strong); background: var(--surface-dee
   </div>
 </footer>
 <script>
-const PANELS = ['status', 'goals', 'todos', 'downloads', 'treasury', 'balances', 'burn', 'tokens', 'revenue', 'launches', 'catalog']
+const PANELS = ['fleet', 'status', 'goals', 'todos', 'downloads', 'treasury', 'balances', 'burn', 'tokens', 'revenue', 'launches', 'catalog']
 const CHARTED = ['balances', 'burn', 'tokens', 'revenue']
 const MONEY = ['usd', 'totalValueUsd', 'dailyBurnUsd', 'seedUsd', 'price', 'roi']
 const BYTES = ['bytesLeft', 'speed']
 const TIMES = ['ts', 'expiresAt']
-const DOWN = /stop|exit|fatal|fail|error|backoff|unknown|disconnected/i
-const UP = /run|active|connect|download|seed|ok|start|healthy|done|complete/i
+const DOWN = /stop|exit|fatal|fail|error|backoff|unknown|disconnected|depleted|unfunded/i
+const UP = /run|active|connect|download|seed|ok|start|healthy|done|complete|funded/i
 let since = '7d'
+let selectedDomain = 'all'
 let charts = []
 
 function fmtMoney(v) {
@@ -450,7 +452,7 @@ function section(index, name, rows) {
   folio.className = 'folio'
   folio.textContent = String(index + 1).padStart(2, '0')
   const h2 = document.createElement('h2')
-  h2.textContent = name === 'goals' ? 'Autonomous Goals' : name === 'todos' ? 'Todo stages' : name
+  h2.textContent = name === 'fleet' ? 'Specialist Domains' : name === 'goals' ? 'Autonomous Goals' : name === 'todos' ? 'Todo stages' : name
   const meta = document.createElement('span')
   meta.className = 'section-meta'
   meta.textContent = rows.length + (rows.length === 1 ? ' row' : ' rows')
@@ -461,13 +463,36 @@ function section(index, name, rows) {
   return sec
 }
 
+function renderDomainChips(domains) {
+  const nav = document.getElementById('domains')
+  if (!Array.isArray(domains) || domains.length === 0) {
+    nav.style.display = 'none'
+    return
+  }
+  nav.style.display = 'flex'
+  nav.replaceChildren()
+  for (const dom of ['all', ...domains]) {
+    const b = document.createElement('button')
+    b.textContent = dom
+    if (dom === selectedDomain) b.className = 'active'
+    b.addEventListener('click', () => {
+      selectedDomain = dom
+      load()
+    })
+    nav.append(b)
+  }
+}
+
 async function load() {
-  const snap = await (await fetch('/snapshot?since=' + since)).json()
+  const q = '/snapshot?since=' + encodeURIComponent(since) + (selectedDomain !== 'all' ? '&domain=' + encodeURIComponent(selectedDomain) : '')
+  const snap = await (await fetch(q)).json()
+  renderDomainChips(snap.domains || [])
   for (const c of charts) c.destroy()
   charts = []
   const root = document.getElementById('root')
   root.replaceChildren()
   PANELS.forEach((name, i) => {
+    if (name === 'fleet' && (!Array.isArray(snap.fleet) || snap.fleet.length === 0)) return
     const rows = Array.isArray(snap[name]) ? snap[name] : snap[name] ? [snap[name]] : []
     root.append(section(i, name, rows))
   })

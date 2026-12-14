@@ -62,4 +62,41 @@ describe('goal + todo live views', () => {
     const snap = buildSnapshot([], {...EMPTY_LIVE, goals:[{sessionId:'s1',phase:'active'}], todos:[{sessionId:'s1',pending:1,inProgress:0,completed:2}]})
     expect(snap['goals']).toHaveLength(1); expect(snap['todos']).toHaveLength(1)
   })
+
+  it('aggregates multi-domain subdirectories and filters by domain', () => {
+    const rootDir = join(mkdtempSync(join(tmpdir(), 'obs-fleet-')), 'observatory')
+    const rootStore = new ObservatoryStore(rootDir)
+    const musicStore = new ObservatoryStore(join(rootDir, 'domains', 'music'))
+    const stepStore = new ObservatoryStore(join(rootDir, 'domains', 'stepmania'))
+
+    musicStore.append({ ts: 10, kind: 'burn', amount: 5, category: 'inference' })
+    stepStore.append({ ts: 20, kind: 'launch', symbol: 'STEP', token: '0xstep', chain: 'base' })
+    musicStore.writeLive({
+      ...EMPTY_LIVE,
+      ts: 100,
+      treasury: { state: 'funded', totalValueUsd: 50_000_000, dailyBurnUsd: 1_000_000, runwayDays: 50 },
+      catalog: [{ cid: 'bafkmusic', gate: 'datadao' }],
+    })
+    stepStore.writeLive({
+      ...EMPTY_LIVE,
+      ts: 200,
+      treasury: { state: 'funded', totalValueUsd: 25_000_000, dailyBurnUsd: 500_000, runwayDays: 50 },
+      catalog: [{ cid: 'bafkstep', gate: 'aol' }],
+    })
+
+    const fleetLive = rootStore.readFleetLive()
+    const fleetLedger = rootStore.readFleetLedger()
+    expect(fleetLive.fleet?.map(f => f.domain)).toEqual(['music', 'stepmania'])
+    expect(fleetLive.treasury?.totalValueUsd).toBe(75_000_000)
+
+    const allSnap = buildSnapshot(fleetLedger, fleetLive)
+    expect(allSnap['domains']).toEqual(['music', 'stepmania'])
+    expect(allSnap['catalog']).toHaveLength(2)
+
+    const stepSnap = buildSnapshot(fleetLedger, fleetLive, { domain: 'stepmania' })
+    expect(stepSnap['catalog']).toHaveLength(1)
+    expect((stepSnap['catalog'] as Array<{ cid: string }>)[0]?.cid).toBe('bafkstep')
+    expect(stepSnap['launches']).toHaveLength(1)
+    expect(stepSnap['burn']).toHaveLength(0)
+  })
 })

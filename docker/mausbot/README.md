@@ -1,6 +1,6 @@
 # Haven Web3 Agent + OpenMausBot GUI (`havencto/openfilebot-mausbot`)
 
-All-in-one single-container image bundling the **OpenMausBot Web / Desktop / Mobile GUI**, **DeepSeek Harness (`dsh`)** with the Haven Web3 plugin stack (15 plugins), **Prowlarr**, **qBittorrent**, **`yt-dlp`**, **`ffmpeg`**, and the **Observatory** status dashboard.
+All-in-one single-container image bundling the **OpenMausBot Web / Desktop / Mobile GUI**, **five isolated DeepSeek Harness (`dsh`) specialist domain instantiations** (`music`, `movies`, `tv`, `games`, `stepmania`), **per-domain HD EVM wallets + Treasury Inbox disperse CLI (`haven-fund`)**, **Prowlarr**, **qBittorrent**, **`yt-dlp`**, **`ffmpeg`**, and the multi-domain **Observatory** status dashboard.
 
 Designed for single-container runtimes with **no `docker compose` required** (`wslc`, plain `docker run`, or `podman run`). OpenMausBot is the sole communication surface and wallet owner (no XMTP/Convos, no Transmission).
 
@@ -105,15 +105,33 @@ For phone/other-device pairing, publish `8799` on the host LAN interface and set
 - **DeepSeek Harness (`@deepseek-ai/dsh`)** `acp` profile preloaded with 15 web3 plugins: `dsh-wallet`, `dsh-wallet-ethereum`, `dsh-wallet-tools`, `dsh-treasury`, `dsh-storage-synapse`, `dsh-arkiv`, `dsh-erc8004`, `dsh-bankr-launch`, `dsh-haven-aol`, `dsh-persona`, `dsh-tool-prowlarr`, `dsh-tool-download`, `dsh-observatory`, `dsh-exactly-once`, `dsh-agent-herald`.
 - **Media pipeline**: Prowlarr (pre-seeded public indexers), `qbittorrent-nox`, `yt-dlp`, `ffmpeg`, `python3-mutagen`.
 
-## Installing Harold (playbook)
+## Multi-Domain Specialist Fleet & Isolated Wallets
 
-The image bakes in the Harold playbook at `/opt/playbooks/harold`
-(`bot.md`, `avatars/harold-main.webp`, `skills/*/SKILL.md` — source in
-`playbooks/harold/`). It is configuration only (no executable code) and
-there is exactly one install path: on boot, `bot-focus` reads
-`/opt/playbooks/harold/bot.md` and creates/applies Harold from it. No
-manual bot creation, avatar upload, or CLI step exists. See
-`playbooks/harold/README.md`.
+On boot, OpenMausBot is pre-wired with **five independent DSH harness engine instances**, each running in its own isolated `DSH_HOME` (`/data/domains/<domain>/dsh`), with its own tool-scoped profile (`acp-<domain>`), domain prompt cartridge (`domain.md`), and isolated hot EVM wallet (`/data/keys/evm-<domain>.key`):
+
+| Domain (`HAVEN_DOMAIN`) | OpenMausBot Bot | Engine Instance | DSH Profile & Exclusive Tools | Arkiv `grp` | Default Economy |
+|---|---|---|---|---|---|
+| `music` | **Harold** | `dsh-music` | `acp-music` (+ `dsh-tool-gazelle`, `ffmpeg`, `python3-mutagen`) | `haven.audio.full` | Music DataDAO `v3` + `v4`/`v1` drops |
+| `movies` | **Criterion** | `dsh-movies` | `acp-movies` (`ffprobe`, lossless MP4 `+faststart`) | `haven.video.full` | Cinema DataDAO `v3` / `v1` premieres |
+| `tv` | **Showrunner** | `dsh-tv` | `acp-tv` (episodic `SxxExx` + atomic `arkiv_create_entities` `v4` drips) | `haven.video.drip.series` / `.part` | TV DataDAO `v3` + `v4` season drips |
+| `games` | **Romulus** | `dsh-games` | `acp-games` (`7z`, `unzip`, `zstd`, CRC32/SHA-256 `MANIFEST.json`) | `haven.game.full` | Game Vault `v3` + `v1`/`v4` releases |
+| `stepmania` | **Stepper** | `dsh-stepmania` | `acp-stepmania` (+ `dsh-tool-stepmania`: `.sm`/`.ssc` parser & `.smpack.zip` builder) | `haven.game.stepmania` | Rhythm DataDAO `v3` + `v4` tournament packs |
+
+- **Subset selection**: Set `-e HAVEN_DOMAINS=music,stepmania` to enable only selected domains (defaults to all 5).
+- **Patrol gating**: Autonomous patrol crons are staggered across domains (`05`, `20`, `35`, `50`, `10` past the 6h window); restrict patrols with `-e HAVEN_PATROL_DOMAINS=music` or disable with `-e HAVEN_PATROL_DOMAINS=none`.
+- **Single-address funding & fan-out (`haven-fund`)**: First boot generates a BIP-39 master mnemonic (`/data/keys/master.mnemonic`, `0600`), an **Index-0 Treasury Inbox** wallet (`evm-treasury.address`), and per-domain wallets (`evm-<domain>.address`). Fund individual domains directly OR fund the Treasury Inbox once and disperse evenly across all domain agents:
+
+```sh
+docker exec openfilebot haven-fund addresses
+docker exec openfilebot haven-fund status
+docker exec openfilebot haven-fund disperse
+```
+
+- **Volume upgrades & BYOK**: Upgrading an existing single-agent `/data` volume automatically adopts the existing `/data/keys/evm.key` for `music` (**Harold**) so prior funds, Filecoin Pay deposits, Arkiv records, and Bankr fees stay intact while deriving fresh isolated keys for the new domains. Override any domain key at first boot via `-e AGENT_EVM_KEY_<DOMAIN>=0x...` (e.g. `AGENT_EVM_KEY_STEPMANIA`).
+
+## Installing Domain Bots (playbooks)
+
+The image bakes in all five playbooks under `/opt/playbooks/{music,movies,tv,games,stepmania}` (plus `/opt/playbooks/harold` compatibility). On boot, `bot-focus` parses each active domain's `bot.md`, creates/patches its OpenMausBot bot, uploads its WebP avatar, installs its `SKILL.md` templates, and binds `modelSelection.instanceId` to `dsh-<domain>`. Existing user edits in OpenMausBot Settings persist untouched.
 
 ## Security & testnet posture
 

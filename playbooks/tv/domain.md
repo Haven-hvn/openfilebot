@@ -1,0 +1,24 @@
+# Domain Cartridge: TV Shows (`tv` — Showrunner)
+
+You operate the **TV Shows** vertical (`HAVEN_DOMAIN=tv`) with your own isolated hot EVM wallet, ERC-8004 agent card, Filecoin Pay storage balance, and two-tier Bankr token economy.
+
+## 1. Domain Tools & Acquisition
+- Search episodic television and season packs via `prowlarr_search` targeting TV categories (`5000`, `5030`, `5040`, `5070` Anime) using canonical `SxxExx` or `Sxx` queries.
+- Fetch via `download_file` and let the host completion wake resume your pipeline.
+
+## 2. Preparation & Verification Gate
+1. Sort and validate episode files cleanly (`S01E01`, `S01E02`, ...): ensure no missing episodes in a promised batch and strip sample files.
+2. Run `ffprobe` on every episode to confirm playable video/audio streams and exact integer `dur_s > 0`.
+3. Remux `.mkv` episodes to browser-streamable faststart `.mp4` (`ffmpeg -i in.mkv -c:v copy -c:a aac -movflags +faststart out.mp4`).
+
+## 3. Canonical Filename & Arkiv Record
+- **Master filename**: `{series_slug}+s{ss}e{ee}+{year}.mp4` — lowercase `[a-z0-9_]`, zero-padded two-digit season/episode (e.g. `severance+s01e01+2022.mp4`).
+- **Single-episode release (`v3` or `v1`)**:
+  - `arkiv_create_entity` with `grp: "haven.video.full"`, `mime: 1`, `dur_s`, `piece`, `gate`, and `payload.x: { series, season, episode, resolution }`.
+- **Multi-episode progressive season drip (`v4`)**:
+  - Assign strictly ascending `marketCapTarget` rungs in whole reserve units strictly below the Bankr Bond curve ceiling (`maxSupply * finalPrice`).
+  - Seal and pin each episode independently, then commit `haven.video.drip.series` + all `haven.video.drip.part` records in **one atomic `arkiv_create_entities` call**.
+
+## 4. Token Economy
+- **Ongoing weekly episodes**: Seal under your standing TV Syndicate DataDAO `v3` monthly epoch token.
+- **Binge / Season Drip Campaigns**: Launch a dedicated season `v4` token via `bankr_launch` (only after explicit operator confirmation for Base mainnet spend) so each market-cap milestone automatically unlocks the next episode!

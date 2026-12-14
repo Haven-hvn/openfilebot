@@ -1,28 +1,22 @@
 #!/usr/bin/env node
 /**
- * bot-focus-core.mjs — THE single path that installs Harold.
+ * bot-focus-core.mjs — Multi-domain OpenMausBot fleet installer & reconciler.
  *
  * Pure module: importing it runs nothing. The executable entry point is
  * bot-focus.mjs (supervisord program `mausbot-bot-focus`, once per boot).
  *
- * Source of truth: the Harold playbook at /opt/playbooks/harold/bot.md in
- * the image (repo: playbooks/harold/bot.md). Everything — bot name,
- * standing instructions (`soul`), avatar file, skill list — is parsed from
- * that one file (and the SKILL.md files it names). There is no second copy
- * of the soul anywhere and no manual install step:
- *
- *   1. If no bot named Harold exists, create it (POST /api/bots), upload
- *      the playbook avatar (POST /api/attachments), PATCH soul + avatarUrl
- *      + toolScope deny list, and POST each playbook skill
- *      (POST /api/bots/{id}/skill-template).
- *   2. If Harold exists but is unfocused (no soul / missing deny list),
- *      apply the same PATCH once and install the playbook skills.
- *   3. If Harold is focused but has no icon and none was ever linked by
- *      this module (stamp `$OMB_DATA_DIR/.harold-avatar-url`), upload and
- *      PATCH just the avatarUrl. A cleared icon is a user edit and stays
- *      cleared once the stamp records a prior link.
- *   4. If Harold is already complete, leave it untouched — user edits in
- *      Settings persist across restarts and image upgrades.
+ * Iterates every active specialist domain from `domains.mjs` (`music` -> Harold,
+ * `movies` -> Criterion, `tv` -> Showrunner, `games` -> Romulus,
+ * `stepmania` -> Stepper):
+ *   1. Parses `/opt/playbooks/<domain>/bot.md` (with `/opt/playbooks/harold/bot.md`
+ *      fallback for `music`) + its referenced `skills/<skill>/SKILL.md` and WebP avatar.
+ *   2. Creates missing bots via `POST /api/bots`, uploads their WebP avatar,
+ *      PATCHes `soul`, `toolScope.deny` (`mcp:*` only — `deepseekAgent` rejects
+ *      `native:*`), and binds `modelSelection` to that domain's isolated DSH
+ *      harness instance (`{ instanceId: "dsh-<domain>", model: defaultModel }`).
+ *   3. Tracks per-domain avatar stamps (`$OMB_DATA_DIR/.avatar-url-<domain>`, plus
+ *      legacy `.harold-avatar-url` compatibility for `music`) so user-cleared icons
+ *      and Settings edits persist untouched across restarts and image upgrades.
  *
  * Disable with OMB_BOT_FOCUS_OFF=1.
  */
@@ -30,6 +24,8 @@ import { readFileSync, writeFileSync, existsSync } from 'node:fs';
 import { join, dirname } from 'node:path';
 import { randomUUID } from 'node:crypto';
 import { fileURLToPath } from 'node:url';
+import { getDomainSpec, resolveActiveDomains } from './domains.mjs';
+import { resolveDefaultModelId } from './seed-openmausbot-core.mjs';
 
 const DATA_DIR = process.env.OMB_DATA_DIR || '/data/openmausbot';
 const PORT = Number(process.env.OMB_PORT || 8799);
@@ -38,8 +34,8 @@ const OFF = String(process.env.OMB_BOT_FOCUS_OFF || '').trim() === '1';
 
 // Exact agent-tool names to deny. Wildcards are not accepted by the server.
 // The deepseekAgent (dsh) engine cannot apply native:* tool selection and hard-fails
-// the turn, so only mcp:* denies are used; MausBot app tools stay visible and the
-// playbook soul steers Harold away from them.
+// the turn, so only mcp:* denies are used; per-domain native tool scoping is enforced
+// at the DSH profile level (`acp-music`, `acp-movies`, `acp-tv`, `acp-games`, `acp-stepmania`).
 export const HAVEN_AGENT_TOOL_DENY = [
   'mcp:agents:*', 'mcp:browser_agent:*', 'mcp:agent_browser:*',
 ];
@@ -102,27 +98,53 @@ function parseSkillMd(md) {
   return { description, text };
 }
 
-/** Load the one playbook: $HAROLD_BOT_MD, else the baked-in image copy, else the repo copy (dev/tests). */
-export function loadPlaybook() {
+/**
+ * Load a single domain's playbook (`domainId` defaults to `'music'` / Harold
+ * for backward compatibility with existing callers and tests).
+ */
+export function loadPlaybook(domainId = 'music') {
+  const spec = getDomainSpec(domainId) ?? {
+    id: domainId,
+    instanceId: `dsh-${domainId}`,
+    playbookDirName: domainId,
+  };
   const candidates = [
-    process.env.HAROLD_BOT_MD,
-    '/opt/playbooks/harold/bot.md',
-    fileURLToPath(new URL('../../playbooks/harold/bot.md', import.meta.url)),
+    domainId === 'music' ? process.env.HAROLD_BOT_MD : undefined,
+    `/opt/playbooks/${spec.playbookDirName}/bot.md`,
+    spec.legacyPlaybookDirName ? `/opt/playbooks/${spec.legacyPlaybookDirName}/bot.md` : undefined,
+    fileURLToPath(new URL(`../../playbooks/${spec.playbookDirName}/bot.md`, import.meta.url)),
+    spec.legacyPlaybookDirName
+      ? fileURLToPath(new URL(`../../playbooks/${spec.legacyPlaybookDirName}/bot.md`, import.meta.url))
+      : undefined,
   ].filter(Boolean);
+
   const botMdPath = candidates.find(c => existsSync(c));
-  if (!botMdPath) throw new Error(`Harold playbook not found (tried: ${candidates.join(', ')})`);
+  if (!botMdPath) {
+    throw new Error(`Playbook for domain "${domainId}" not found (tried: ${candidates.join(', ')})`);
+  }
   const dir = dirname(botMdPath);
   const parsed = parsePlaybook(readFileSync(botMdPath, 'utf8'));
   const skills = parsed.skills.map(name => {
     const md = readFileSync(join(dir, 'skills', name, 'SKILL.md'), 'utf8');
     const { description, text } = parseSkillMd(md);
-    return { name, description, source: 'harold-playbook', text, enabled: true, warnings: [] };
+    return { name, description, source: `haven-${spec.id}-playbook`, text, enabled: true, warnings: [] };
   });
   return {
     ...parsed,
+    domainId: spec.id,
+    instanceId: spec.instanceId,
+    botMdPath,
+    domainMdPath: existsSync(join(dir, 'domain.md')) ? join(dir, 'domain.md') : null,
     avatarFile: parsed.avatar ? join(dir, parsed.avatar) : null,
     skills,
   };
+}
+
+/**
+ * Load playbooks for all active fleet domains (`HAVEN_DOMAINS` or all 5 defaults).
+ */
+export function loadFleetPlaybooks(env = process.env) {
+  return resolveActiveDomains(env).map(spec => loadPlaybook(spec.id));
 }
 
 async function getHealth() {
@@ -143,18 +165,29 @@ function readBots() {
   }
 }
 
-function findHarold(bots, name) {
+function findBotByName(bots, name) {
   return bots.find(b => typeof b?.name === 'string' && b.name.toLowerCase() === name.toLowerCase());
 }
 
-/** What the playbook still has to write on an existing Harold, if anything. Pure. */
-export function playbookGaps(bot, appliedAvatarUrl) {
+/**
+ * What the playbook still has to write on an existing bot, if anything. Pure.
+ * When `expectedInstanceId` is passed, also checks whether the bot is still
+ * pointing at the monolithic `deepseek` engine and needs rebinding to `dsh-<domain>`.
+ */
+export function playbookGaps(bot, appliedAvatarUrl, expectedInstanceId = undefined) {
   const soulOk = typeof bot?.soul === 'string' && bot.soul.trim().length > 0;
   const scope = bot?.toolScope;
   const denyOk = Array.isArray(scope?.deny) && scope.deny.includes('mcp:agents:*');
   // A cleared icon is a user edit: only fill an empty one this module never wrote.
   const avatarMissing = !bot?.avatarUrl && !appliedAvatarUrl;
-  return { soulMissing: !soulOk, denyMissing: !denyOk, avatarMissing };
+  if (expectedInstanceId === undefined) {
+    return { soulMissing: !soulOk, denyMissing: !denyOk, avatarMissing };
+  }
+  const currentInstance = bot?.modelSelection?.instanceId ?? bot?.profile?.modelSelection?.instanceId;
+  // Only rebind if unset or still bound to the legacy monolithic `deepseek` engine
+  // (preserve user switches to `claude`, `codex`, `openrouter`, etc.).
+  const instanceNeedsBind = !currentInstance || currentInstance === 'deepseek';
+  return { soulMissing: !soulOk, denyMissing: !denyOk, avatarMissing, instanceNeedsBind };
 }
 
 async function apiJson(path, init = {}) {
@@ -190,8 +223,16 @@ async function uploadAvatar(playbook) {
   return avatarUrl;
 }
 
-async function applyPlaybook(botId, playbook, avatarUrl) {
-  const body = { soul: playbook.soul, toolScope: { deny: HAVEN_AGENT_TOOL_DENY } };
+async function applyPlaybook(botId, playbook, avatarUrl, defaultModel) {
+  const modelSelection = {
+    instanceId: playbook.instanceId,
+    model: defaultModel,
+  };
+  const body = {
+    soul: playbook.soul,
+    toolScope: { deny: HAVEN_AGENT_TOOL_DENY },
+    modelSelection,
+  };
   if (avatarUrl) body.avatarUrl = avatarUrl;
   await apiJson(`/api/bots/${encodeURIComponent(botId)}`, { method: 'PATCH', body: JSON.stringify(body) });
   for (const skill of playbook.skills) {
@@ -202,21 +243,31 @@ async function applyPlaybook(botId, playbook, avatarUrl) {
   }
 }
 
-const AVATAR_STAMP = join(DATA_DIR, '.harold-avatar-url');
-
-function readAppliedAvatar() {
-  try {
-    return readFileSync(AVATAR_STAMP, 'utf8').trim() || null;
-  } catch {
-    return null;
-  }
+function avatarStampPath(domainId) {
+  return join(DATA_DIR, `.avatar-url-${domainId}`);
 }
 
-function writeAppliedAvatar(url) {
+function readAppliedAvatar(domainId) {
+  const candidates = [avatarStampPath(domainId)];
+  if (domainId === 'music') candidates.push(join(DATA_DIR, '.harold-avatar-url'));
+  for (const p of candidates) {
+    try {
+      const val = readFileSync(p, 'utf8').trim();
+      if (val) return val;
+    } catch { /* ignore */ }
+  }
+  return null;
+}
+
+function writeAppliedAvatar(domainId, url) {
   try {
-    if (url) writeFileSync(AVATAR_STAMP, `${url}\n`);
+    if (!url) return;
+    writeFileSync(avatarStampPath(domainId), `${url}\n`);
+    if (domainId === 'music') {
+      writeFileSync(join(DATA_DIR, '.harold-avatar-url'), `${url}\n`);
+    }
   } catch (e) {
-    log(`could not record avatar stamp (${e.message}); continuing`);
+    log(`could not record avatar stamp for ${domainId} (${e.message}); continuing`);
   }
 }
 
@@ -225,7 +276,8 @@ export async function main() {
     log('OMB_BOT_FOCUS_OFF=1; skipping');
     return;
   }
-  const playbook = loadPlaybook();
+  const playbooks = loadFleetPlaybooks(process.env);
+  const defaultModel = resolveDefaultModelId(process.env);
   const started = Date.now();
   while (Date.now() - started < MAX_WAIT_MS) {
     if (await getHealth()) break;
@@ -235,74 +287,107 @@ export async function main() {
     log(`openmausbot not healthy at ${API}/api/health after ${MAX_WAIT_MS} ms; giving up`);
     process.exit(1);
   }
-  let appliedAvatar = readAppliedAvatar();
+
+  const appliedAvatars = new Map(playbooks.map(pb => [pb.domainId, readAppliedAvatar(pb.domainId)]));
   const repatchUntil = Date.now() + REPATCH_WINDOW_MS;
+
   for (;;) {
-    const harold = findHarold(readBots(), playbook.name);
-    if (!harold) {
-      let created;
-      try {
-        created = await apiJson('/api/bots', {
-          method: 'POST',
-          body: JSON.stringify({ name: playbook.name }),
-        });
-      } catch (e) {
-        log('FAILED to create Harold -', e.message);
-        process.exit(1);
-      }
-      const botId = created?.bot?.id;
-      if (!botId) { log('FAILED to create Harold - no bot id in response'); process.exit(1); }
-      try {
-        const url = await uploadAvatar(playbook);
-        await applyPlaybook(botId, playbook, url);
-        appliedAvatar = url ?? appliedAvatar;
-        writeAppliedAvatar(url);
-        log('created bot and applied playbook:', playbook.name, botId);
-      } catch (e) {
-        log('FAILED to apply playbook to created bot -', e.message);
-        process.exit(1);
-      }
-      // Fall through: next read should find Harold focused.
-    } else {
-      const gaps = playbookGaps(harold, appliedAvatar);
-      if (gaps.soulMissing || gaps.denyMissing) {
+    const bots = readBots();
+    let allSettled = true;
+
+    for (const playbook of playbooks) {
+      const appliedAvatar = appliedAvatars.get(playbook.domainId) ?? null;
+      const existing = findBotByName(bots, playbook.name);
+
+      if (!existing) {
+        allSettled = false;
+        let created;
         try {
-          const url = await uploadAvatar(playbook);
-          await applyPlaybook(harold.id, playbook, url);
-          appliedAvatar = url ?? appliedAvatar;
-          writeAppliedAvatar(url);
-          log('applied playbook to bot', harold.name || harold.id);
+          created = await apiJson('/api/bots', {
+            method: 'POST',
+            body: JSON.stringify({
+              name: playbook.name,
+              modelSelection: { instanceId: playbook.instanceId, model: defaultModel },
+            }),
+          });
         } catch (e) {
-          log('FAILED to apply playbook to', harold?.name || harold?.id, '-', e.message);
+          log(`FAILED to create ${playbook.name} (${playbook.domainId}) -`, e.message);
           process.exit(1);
         }
-      } else if (gaps.avatarMissing && playbook.avatarFile && existsSync(playbook.avatarFile)) {
+        const botId = created?.bot?.id;
+        if (!botId) {
+          log(`FAILED to create ${playbook.name} - no bot id in response`);
+          process.exit(1);
+        }
         try {
           const url = await uploadAvatar(playbook);
-          if (!url) {
-            log('playbook has no usable avatar; leaving icon untouched');
-            return;
+          await applyPlaybook(botId, playbook, url, defaultModel);
+          if (url) {
+            appliedAvatars.set(playbook.domainId, url);
+            writeAppliedAvatar(playbook.domainId, url);
           }
-          await apiJson(`/api/bots/${encodeURIComponent(harold.id)}`, {
-            method: 'PATCH',
-            body: JSON.stringify({ avatarUrl: url }),
-          });
-          appliedAvatar = url;
-          writeAppliedAvatar(url);
-          log('linked playbook avatar to bot', harold.name || harold.id);
+          log(`created domain bot and bound to ${playbook.instanceId}:`, playbook.name, botId);
         } catch (e) {
-          log('FAILED to link avatar to', harold?.name || harold?.id, '-', e.message);
+          log(`FAILED to apply playbook to created bot ${playbook.name} -`, e.message);
           process.exit(1);
         }
       } else {
-        log('bot', harold.name || harold.id, 'already matches the playbook; leaving untouched');
-        return;
+        const gaps = playbookGaps(existing, appliedAvatar, playbook.instanceId);
+        if (gaps.soulMissing || gaps.denyMissing) {
+          allSettled = false;
+          try {
+            const url = existing.avatarUrl ? null : await uploadAvatar(playbook);
+            await applyPlaybook(existing.id, playbook, url, defaultModel);
+            if (url) {
+              appliedAvatars.set(playbook.domainId, url);
+              writeAppliedAvatar(playbook.domainId, url);
+            }
+            log(`applied playbook (${playbook.domainId} -> ${playbook.instanceId}) to bot`, existing.name || existing.id);
+          } catch (e) {
+            log('FAILED to apply playbook to', existing?.name || existing?.id, '-', e.message);
+            process.exit(1);
+          }
+        } else {
+          if (gaps.instanceNeedsBind) {
+            allSettled = false;
+            try {
+              await apiJson(`/api/bots/${encodeURIComponent(existing.id)}`, {
+                method: 'PATCH',
+                body: JSON.stringify({
+                  modelSelection: { instanceId: playbook.instanceId, model: defaultModel },
+                }),
+              });
+              log(`rebound ${existing.name} modelSelection to isolated harness ${playbook.instanceId}`);
+            } catch (e) {
+              log(`WARNING: could not rebind ${existing.name} to ${playbook.instanceId} (${e.message})`);
+            }
+          }
+          if (gaps.avatarMissing && playbook.avatarFile && existsSync(playbook.avatarFile)) {
+            allSettled = false;
+            try {
+              const url = await uploadAvatar(playbook);
+              if (url) {
+                await apiJson(`/api/bots/${encodeURIComponent(existing.id)}`, {
+                  method: 'PATCH',
+                  body: JSON.stringify({ avatarUrl: url }),
+                });
+                appliedAvatars.set(playbook.domainId, url);
+                writeAppliedAvatar(playbook.domainId, url);
+                log('linked playbook avatar to bot', existing.name || existing.id);
+              }
+            } catch (e) {
+              log('FAILED to link avatar to', existing?.name || existing?.id, '-', e.message);
+              process.exit(1);
+            }
+          } else if (!gaps.instanceNeedsBind) {
+            log(`bot ${existing.name} (${playbook.domainId}) matches playbook; leaving untouched`);
+          }
+        }
       }
     }
+
+    if (allSettled) return;
     if (Date.now() > repatchUntil) return;
     await new Promise(r => setTimeout(r, REPATCH_MS));
   }
 }
-
-// No top-level execution: this module is imported by unit tests and the
-// Docker build's import gate. The entry point is bot-focus.mjs.

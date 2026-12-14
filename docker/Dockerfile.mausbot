@@ -32,6 +32,7 @@ ENV HOME=/root \
 # CHAP/CTOC chapters ffmpeg cannot emit into MP3 (process.md §1 step 2).
 RUN apt-get update && apt-get install -y --no-install-recommends \
       ca-certificates curl git xz-utils \
+      unzip p7zip-full zstd \
       libicu72 \
       qbittorrent-nox \
       ffmpeg supervisor \
@@ -73,9 +74,10 @@ RUN cd /opt/agent && npm i --omit=dev --no-audit --no-fund \
 
 # Shared key/indexer helpers + MausBot GUI variant scripts/configs.
 # Strip CR from shell scripts so Windows checkouts never break shebangs.
-COPY docker/keys.mjs docker/setup-indexers.mjs \
+COPY docker/keys.mjs docker/haven-fund.mjs docker/setup-indexers.mjs \
+     docker/mausbot/domains.mjs \
      docker/mausbot/entrypoint.sh docker/mausbot/supervisord.conf \
-     docker/mausbot/profile.acp.patch.yml \
+     docker/mausbot/profile.acp.patch.yml docker/mausbot/profile.acp.music.patch.yml \
      docker/mausbot/dsh-acp-wrapper.sh docker/mausbot/acp-stdout-guard.mjs \
      docker/mausbot/no-body-timeout.cjs \
      docker/mausbot/seed-openmausbot.mjs docker/mausbot/seed-openmausbot-core.mjs \
@@ -88,6 +90,8 @@ RUN sed -i 's/\r$//' \
     && chmod +x \
       /opt/agent/entrypoint.sh \
       /opt/agent/dsh-acp-wrapper.sh /opt/agent/mausbot-pair.sh \
+      /opt/agent/haven-fund.mjs \
+    && ln -sfn /opt/agent/haven-fund.mjs /usr/local/bin/haven-fund \
     && sh -n /opt/agent/entrypoint.sh \
     && sh -n /opt/agent/dsh-acp-wrapper.sh \
     && sh -n /opt/agent/mausbot-pair.sh \
@@ -161,6 +165,7 @@ COPY dsh-observatory/ /opt/stack/dsh-observatory/
 COPY dsh-exactly-once/ /opt/stack/dsh-exactly-once/
 COPY dsh-agent-herald/ /opt/stack/dsh-agent-herald/
 COPY dsh-goal-autonomy/ /opt/stack/dsh-goal-autonomy/
+COPY dsh-tool-stepmania/ /opt/stack/dsh-tool-stepmania/
 
 # Pinned sibling SDK sources (keep in sync with docker/Dockerfile and ci.yml).
 ARG HAVEN_AOL_REF=2fc5bbfba170d7665b902fefb1ed8605ae14535c
@@ -191,50 +196,56 @@ RUN cd /opt/stack && pnpm install --no-frozen-lockfile --ignore-scripts \
     && pnpm -r --workspace-concurrency=1 build \
     && chmod -R a+rX /opt/stack
 
-# Build the `acp` profile skeleton in `/opt/dsh-skel`:
-# `@deepseek-ai/dsh-acp-app` + all 15 web3 plugins (driven by OpenMausBot via
-# `/opt/agent/dsh-acp-wrapper.sh`, zero XMTP dependencies).
-RUN DSH_HOME=/opt/dsh-skel dsh plugin --profile acp add \
-      /opt/stack/dsh-exactly-once \
-      /opt/stack/dsh-wallet /opt/stack/dsh-wallet-ethereum \
-      /opt/stack/dsh-wallet-tools /opt/stack/dsh-treasury \
-      /opt/stack/dsh-storage-synapse \
-      /opt/stack/dsh-arkiv /opt/stack/dsh-erc8004 \
-      /opt/stack/dsh-bankr-launch /opt/stack/dsh-haven-aol \
-      /opt/stack/dsh-persona /opt/stack/dsh-tool-prowlarr \
-      /opt/stack/dsh-tool-gazelle \
-      /opt/stack/dsh-tool-download /opt/stack/dsh-observatory \
-      /opt/stack/dsh-agent-herald /opt/stack/dsh-goal-autonomy \
-    && DSH_HOME=/opt/dsh-skel dsh --profile acp --dump-default-config > /dev/null \
-    && DSH_HOME=/opt/dsh-skel MODEL_BASE_URL=https://example.invalid/v1 MODEL_ID=test-model MODEL_API_KEY=dummy PROWLARR_API_KEY=dummy \
-       dsh --profile acp --patch /opt/agent/profile.acp.patch.yml --dump-config > /dev/null \
-    && DSH_HOME=/opt/dsh-skel PROWLARR_API_KEY=dummy \
-       dsh --profile acp --patch /opt/agent/profile.acp.patch.yml --dump-config > /dev/null \
-    && node --input-type=module -e "await import('/opt/stack/dsh-wallet/lib/index.js'); await import('/opt/stack/dsh-tool-gazelle/lib/index.js'); await import('/opt/stack/dsh-tool-download/lib/index.js'); await import('/opt/stack/dsh-observatory/lib/index.js'); await import('/opt/stack/dsh-exactly-once/lib/index.js'); await import('/opt/stack/dsh-agent-herald/lib/index.js'); await import('/opt/agent/seed-openmausbot-core.mjs'); await import('/opt/agent/bot-focus-core.mjs'); await import('/opt/agent/acp-stdout-guard.mjs'); console.log('mausbot stack import gate: OK')" \
+# Build the multi-domain `acp-<domain>` profile skeletons in `/opt/dsh-skel`
+# (plus legacy `acp`) so each specialist domain mounts ONLY its permitted
+# native tools (`dsh-tool-gazelle` exclusively in `acp-music`;
+# `dsh-tool-stepmania` exclusively in `acp-stepmania`):
+RUN CORE_PLUGINS="/opt/stack/dsh-exactly-once /opt/stack/dsh-wallet /opt/stack/dsh-wallet-ethereum /opt/stack/dsh-wallet-tools /opt/stack/dsh-treasury /opt/stack/dsh-storage-synapse /opt/stack/dsh-arkiv /opt/stack/dsh-erc8004 /opt/stack/dsh-bankr-launch /opt/stack/dsh-haven-aol /opt/stack/dsh-persona /opt/stack/dsh-tool-prowlarr /opt/stack/dsh-tool-download /opt/stack/dsh-observatory /opt/stack/dsh-agent-herald /opt/stack/dsh-goal-autonomy" \
+    && DSH_HOME=/opt/dsh-skel dsh plugin --profile acp add $CORE_PLUGINS /opt/stack/dsh-tool-gazelle \
+    && DSH_HOME=/opt/dsh-skel dsh plugin --profile acp-music add $CORE_PLUGINS /opt/stack/dsh-tool-gazelle \
+    && DSH_HOME=/opt/dsh-skel dsh plugin --profile acp-movies add $CORE_PLUGINS \
+    && DSH_HOME=/opt/dsh-skel dsh plugin --profile acp-tv add $CORE_PLUGINS \
+    && DSH_HOME=/opt/dsh-skel dsh plugin --profile acp-games add $CORE_PLUGINS \
+    && DSH_HOME=/opt/dsh-skel dsh plugin --profile acp-stepmania add $CORE_PLUGINS /opt/stack/dsh-tool-stepmania \
+    && cat /opt/agent/profile.acp.patch.yml /opt/agent/profile.acp.music.patch.yml > /tmp/music.patch.yml \
+    && for prof in acp acp-music; do \
+         DSH_HOME=/opt/dsh-skel dsh --profile "$prof" --dump-default-config > /dev/null \
+         && DSH_HOME=/opt/dsh-skel HAVEN_DOMAIN=music MODEL_BASE_URL=https://example.invalid/v1 MODEL_ID=test-model MODEL_API_KEY=dummy PROWLARR_API_KEY=dummy \
+            dsh --profile "$prof" --patch /tmp/music.patch.yml --dump-config > /dev/null; \
+       done \
+    && for dom in movies tv games stepmania; do \
+         DSH_HOME=/opt/dsh-skel dsh --profile "acp-$dom" --dump-default-config > /dev/null \
+         && DSH_HOME=/opt/dsh-skel HAVEN_DOMAIN="$dom" MODEL_BASE_URL=https://example.invalid/v1 MODEL_ID=test-model MODEL_API_KEY=dummy PROWLARR_API_KEY=dummy \
+            dsh --profile "acp-$dom" --patch /opt/agent/profile.acp.patch.yml --dump-config > /dev/null; \
+       done \
+    && rm -f /tmp/music.patch.yml \
+    && node --input-type=module -e "await import('/opt/stack/dsh-wallet/lib/index.js'); await import('/opt/stack/dsh-tool-gazelle/lib/index.js'); await import('/opt/stack/dsh-tool-stepmania/lib/index.js'); await import('/opt/stack/dsh-tool-download/lib/index.js'); await import('/opt/stack/dsh-observatory/lib/index.js'); await import('/opt/stack/dsh-exactly-once/lib/index.js'); await import('/opt/stack/dsh-agent-herald/lib/index.js'); await import('/opt/agent/domains.mjs'); await import('/opt/agent/haven-fund.mjs'); await import('/opt/agent/seed-openmausbot-core.mjs'); await import('/opt/agent/bot-focus-core.mjs'); await import('/opt/agent/acp-stdout-guard.mjs'); console.log('mausbot multi-domain stack import gate: OK')" \
     && node --check /opt/agent/seed-openmausbot.mjs && node --check /opt/agent/bot-focus.mjs \
+    && node --check /opt/agent/domains.mjs && node --check /opt/agent/haven-fund.mjs \
     && node --check /opt/agent/seed-openmausbot-core.mjs \
     && node --check /opt/agent/bot-focus-core.mjs \
     && node --check /opt/agent/acp-stdout-guard.mjs \
     && node --require /opt/agent/no-body-timeout.cjs \
        -e "console.log('body-timeout preload gate: OK')" \
     && { dsh --version; \
-         sha256sum /opt/dsh-skel/profiles/acp/package.json \
+         sha256sum /opt/dsh-skel/profiles/acp*/package.json \
                    /opt/stack/pnpm-lock.yaml; \
-         [ ! -f /opt/dsh-skel/profiles/acp/pnpm-lock.yaml ] || sha256sum /opt/dsh-skel/profiles/acp/pnpm-lock.yaml; \
        } | sha256sum | cut -d' ' -f1 > /opt/dsh-skel/.skel-id \
-    && echo "mausbot profile skeleton id: $(cat /opt/dsh-skel/.skel-id)" \
+    && echo "mausbot multi-domain skeleton id: $(cat /opt/dsh-skel/.skel-id)" \
     && chmod -R a+rX /opt/dsh-skel \
     && cp -a /opt/dsh-skel /tmp/maus-skel-test \
-    && for link in /tmp/maus-skel-test/profiles/acp/node_modules/dsh-*; do \
-         if [ -L "$link" ]; then ln -sfn "/opt/stack/$(basename "$link")" "$link"; fi; \
+    && for prof in /tmp/maus-skel-test/profiles/acp*; do \
+         for link in "$prof"/node_modules/dsh-*; do \
+           if [ -L "$link" ]; then ln -sfn "/opt/stack/$(basename "$link")" "$link"; fi; \
+         done; \
        done \
     && chown -R maus:maus /tmp/maus-skel-test \
-    && runuser -u maus -- env "PATH=$PATH" DSH_HOME=/tmp/maus-skel-test \
-       MODEL_BASE_URL=https://example.invalid/v1 MODEL_ID=test-model MODEL_API_KEY=dummy PROWLARR_API_KEY=dummy \
-       dsh --profile acp --patch /opt/agent/profile.acp.patch.yml --dump-config > /dev/null \
-    && runuser -u maus -- env "PATH=$PATH" DSH_HOME=/tmp/maus-skel-test PROWLARR_API_KEY=dummy \
-       dsh --profile acp --patch /opt/agent/profile.acp.patch.yml --dump-config > /dev/null \
-    && runuser -u maus -- env "PATH=$PATH" node --input-type=module -e "await import('/opt/stack/dsh-wallet/lib/index.js'); await import('/opt/stack/dsh-tool-download/lib/index.js'); await import('/opt/stack/dsh-observatory/lib/index.js'); await import('/opt/stack/dsh-agent-herald/lib/index.js'); console.log('maus non-root import gate: OK')" \
+    && for dom in movies tv games stepmania; do \
+         runuser -u maus -- env "PATH=$PATH" DSH_HOME=/tmp/maus-skel-test HAVEN_DOMAIN="$dom" \
+           MODEL_BASE_URL=https://example.invalid/v1 MODEL_ID=test-model MODEL_API_KEY=dummy PROWLARR_API_KEY=dummy \
+           dsh --profile "acp-$dom" --patch /opt/agent/profile.acp.patch.yml --dump-config > /dev/null; \
+       done \
+    && runuser -u maus -- env "PATH=$PATH" node --input-type=module -e "await import('/opt/stack/dsh-wallet/lib/index.js'); await import('/opt/stack/dsh-tool-stepmania/lib/index.js'); await import('/opt/stack/dsh-tool-download/lib/index.js'); await import('/opt/stack/dsh-observatory/lib/index.js'); await import('/opt/stack/dsh-agent-herald/lib/index.js'); console.log('maus non-root import gate: OK')" \
     && rm -rf /tmp/maus-skel-test
 
 # Keep ACP/dsh sessions resident so tool-driven background work (e.g. a

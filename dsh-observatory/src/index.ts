@@ -10,6 +10,7 @@ export const inject = [] as const
 
 export interface Config {
   dir?: string
+  domain?: string
   pollMs?: number
   qbittorrentUrl?: string
   transmissionUrl?: string
@@ -20,6 +21,7 @@ export interface Config {
 
 export const Config: z<Config> = z.object({
   dir: z.string().default('/data/observatory'),
+  domain: z.string(),
   pollMs: z.number().default(15_000),
   qbittorrentUrl: z.string().default('http://127.0.0.1:8080'),
   transmissionUrl: z.string().default('http://127.0.0.1:9091'),
@@ -30,6 +32,8 @@ export const Config: z<Config> = z.object({
 
 export function apply(ctx: Context, config: Config): void {
   const store = new ObservatoryStore(config.dir ?? '/data/observatory')
+  const domainTag = config.domain?.trim() || undefined
+  const appendRow = (row: LedgerRow) => store.append(domainTag ? { domain: domainTag, ...row } : row)
   const catalog = new Map<string, CatalogRow>()
   let treasury: TreasuryPill | null = null
   let identity: IdentityRow | null = null
@@ -46,9 +50,9 @@ export function apply(ctx: Context, config: Config): void {
       amount: Number(expense['amount'] ?? 0),
       token: typeof expense['token'] === 'string' ? expense['token'] : undefined,
     }
-    store.append(row)
+    appendRow(row)
     if (expense['category'] === 'inference') {
-      store.append({
+      appendRow({
         ts: row.ts,
         kind: 'tokens',
         usd: row.amount,
@@ -63,13 +67,14 @@ export function apply(ctx: Context, config: Config): void {
   on('treasury/state-changed', change => {
     const report = (change['report'] ?? {}) as Record<string, unknown>
     treasury = {
+      ...(domainTag ? { domain: domainTag } : {}),
       state: String(change['current'] ?? report['state'] ?? 'unknown'),
       totalValueUsd: Number(report['totalValueUsd'] ?? 0),
       dailyBurnUsd: Number(report['dailyBurnUsd'] ?? 0),
       runwayDays: Number(report['runwayDays'] ?? 0),
       budget: report['budget'],
     }
-    store.append({
+    appendRow({
       ts: Date.now(),
       kind: 'state',
       previous: String(change['previous'] ?? ''),
@@ -81,7 +86,7 @@ export function apply(ctx: Context, config: Config): void {
     const balances = Array.isArray(payload['balances']) ? payload['balances'] as Array<Record<string, unknown>> : []
     const address = typeof payload['address'] === 'string' ? payload['address'] : undefined
     for (const balance of balances) {
-      store.append({
+      appendRow({
         ts: Date.now(),
         kind: 'balance',
         chain: String(balance['chain'] ?? ''),
@@ -94,7 +99,7 @@ export function apply(ctx: Context, config: Config): void {
   })
 
   on('bankr/launched', payload => {
-    store.append({
+    appendRow({
       ts: Date.now(),
       kind: 'launch',
       chain: String(payload['chain'] ?? ''),
@@ -107,7 +112,7 @@ export function apply(ctx: Context, config: Config): void {
   })
 
   on('bankr/claimed', payload => {
-    store.append({
+    appendRow({
       ts: Date.now(),
       kind: 'revenue',
       stream: 'bankr-fees',
@@ -150,7 +155,7 @@ export function apply(ctx: Context, config: Config): void {
       : typeof payload['allowanceTxHash'] === 'string'
         ? payload['allowanceTxHash']
         : undefined
-    store.append({
+    appendRow({
       ts: Date.now(),
       kind: 'balance',
       chain: String(payload['chain'] ?? 'filecoin-calibration'),
@@ -164,6 +169,7 @@ export function apply(ctx: Context, config: Config): void {
 
   on('erc8004/registered', payload => {
     identity = {
+      ...(domainTag ? { domain: domainTag } : {}),
       agentId: payload['agentId'] !== undefined ? String(payload['agentId']) : undefined,
       tokenUri: typeof payload['tokenUri'] === 'string' ? payload['tokenUri'] : undefined,
       tx: typeof payload['txHash'] === 'string' ? payload['txHash'] : undefined,

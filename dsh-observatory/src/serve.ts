@@ -11,15 +11,16 @@ const store = new ObservatoryStore(dir)
 const server = createServer((req, res) => {
   const url = new URL(req.url ?? '/', 'http://127.0.0.1')
   if (url.pathname === '/health') {
-    const live = store.readLive()
+    const live = store.readFleetLive()
     res.setHeader('content-type', 'application/json')
-    res.end(JSON.stringify({ status: live.status, xmtp: live.xmtp }))
+    res.end(JSON.stringify({ status: live.status, xmtp: live.xmtp, domains: (live.fleet ?? []).map(f => f.domain) }))
     return
   }
   if (url.pathname === '/snapshot') {
-    const snap = buildSnapshot(store.readLedger(), store.readLive() ?? EMPTY_LIVE, {
+    const snap = buildSnapshot(store.readFleetLedger(), store.readFleetLive() ?? EMPTY_LIVE, {
       since: url.searchParams.get('since'),
       token: url.searchParams.get('token'),
+      domain: url.searchParams.get('domain'),
     })
     res.setHeader('content-type', 'application/json')
     res.end(JSON.stringify(snap))

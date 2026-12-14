@@ -9,6 +9,7 @@ export type LedgerKind = (typeof LEDGER_KINDS)[number]
 export interface LedgerRow {
   ts: number
   kind: LedgerKind
+  domain?: string
   category?: string
   amount?: number
   token?: string
@@ -17,7 +18,7 @@ export interface LedgerRow {
   usd?: number
   tokens?: number
   model?: string
-  stream?: 'royalty' | 'gate' | 'other'
+  stream?: 'royalty' | 'gate' | 'bankr-fees' | 'other'
   cid?: string
   tx?: string
   symbol?: string
@@ -28,6 +29,7 @@ export interface LedgerRow {
 }
 
 export interface GoalViewRow {
+  domain?: string
   sessionId: string
   goalId?: string
   phase?: string
@@ -39,6 +41,7 @@ export interface GoalViewRow {
 }
 
 export interface TodoViewRow {
+  domain?: string
   sessionId: string
   pending: number
   inProgress: number
@@ -46,7 +49,20 @@ export interface TodoViewRow {
   activeTask?: string
 }
 
+export interface DomainFleetRow {
+  domain: string
+  treasuryState: string
+  totalValueUsd: number
+  runwayDays: number
+  catalogCount: number
+  activeGoals: number
+  agentId?: string
+  owner?: string
+}
+
 export interface LiveFile {
+  domain?: string
+  fleet?: DomainFleetRow[]
   goals?: GoalViewRow[]
   todos?: TodoViewRow[]
   ts: number
@@ -65,6 +81,7 @@ export interface StatusRow {
 }
 
 export interface DownloadRow {
+  domain?: string
   client: string
   state: string
   progress: number
@@ -73,6 +90,7 @@ export interface DownloadRow {
 }
 
 export interface TreasuryPill {
+  domain?: string
   state: string
   totalValueUsd: number
   dailyBurnUsd: number
@@ -81,6 +99,7 @@ export interface TreasuryPill {
 }
 
 export interface CatalogRow {
+  domain?: string
   cid: string
   provider?: string
   expiresAt?: number
@@ -93,6 +112,7 @@ export interface CatalogRow {
 }
 
 export interface IdentityRow {
+  domain?: string
   agentId?: string
   tokenUri?: string
   tx?: string
@@ -139,9 +159,15 @@ export function sinceMs(since: string | null, now = Date.now()): number | undefi
   return undefined
 }
 
-export function filterLedger(rows: readonly LedgerRow[], query: { kind?: string | null; since?: string | null; token?: string | null }, now = Date.now()): LedgerRow[] {
+export function filterLedger(
+  rows: readonly LedgerRow[],
+  query: { kind?: string | null; since?: string | null; token?: string | null; domain?: string | null },
+  now = Date.now(),
+): LedgerRow[] {
   const cut = sinceMs(query.since ?? null, now)
+  const dom = query.domain && query.domain !== 'all' ? query.domain : null
   return rows.filter(row => {
+    if (dom && row.domain !== dom) return false
     if (query.kind && row.kind !== query.kind) return false
     if (query.token && row.token !== query.token && row.cid !== query.token) return false
     if (cut !== undefined && row.ts < cut) return false
@@ -187,7 +213,16 @@ export function goalRowFromChange(sessionId: string, change: Record<string, unkn
   }
 }
 
-export function buildSnapshot(rows: readonly LedgerRow[], live: LiveFile, query: { since?: string | null; token?: string | null } = {}): Record<string, unknown> {
+export function buildSnapshot(
+  rows: readonly LedgerRow[],
+  live: LiveFile,
+  query: { since?: string | null; token?: string | null; domain?: string | null } = {},
+): Record<string, unknown> {
+  const dom = query.domain && query.domain !== 'all' ? query.domain : null
+  const byDom = <T extends { domain?: string }>(items: readonly T[] | undefined): T[] => {
+    const list = items ?? []
+    return dom ? list.filter(x => x.domain === dom) : [...list]
+  }
   const windowed = filterLedger(rows, query)
   const launches = windowed.filter(row => row.kind === 'launch').map(row => ({
     ...row,
@@ -198,25 +233,34 @@ export function buildSnapshot(rows: readonly LedgerRow[], live: LiveFile, query:
     ...row,
     explorer: explorerUrl(row.chain, 'address', row.address) ?? explorerUrl(row.chain, 'tx', row.tx) ?? explorerUrl(row.chain, 'address', row.token),
   })
+  const fleet = live.fleet ?? []
+  const filteredFleet = dom ? fleet.filter(f => f.domain === dom) : fleet
+  const domains = [...new Set([
+    ...fleet.map(f => f.domain),
+    ...rows.map(r => r.domain).filter((d): d is string => Boolean(d)),
+  ])]
   return {
     generatedAt: Date.now(),
+    domains,
+    fleet: filteredFleet,
     status: live.status,
-    downloads: live.downloads,
-    treasury: live.treasury,
+    downloads: byDom(live.downloads),
+    treasury: dom && live.treasury?.domain && live.treasury.domain !== dom ? null : live.treasury,
     balances: windowed.filter(row => row.kind === 'balance').map(withLink),
     burn: windowed.filter(row => row.kind === 'burn'),
     tokens: windowed.filter(row => row.kind === 'tokens'),
     revenue: windowed.filter(row => row.kind === 'revenue').map(withLink),
     launches,
-    catalog: live.catalog.map(row => ({ ...row, explorer: explorerUrl(row.chain, 'address', row.token) })),
+    catalog: byDom(live.catalog).map(row => ({ ...row, explorer: explorerUrl(row.chain, 'address', row.token) })),
     identity: live.identity ? { ...live.identity, explorer: explorerUrl(undefined, 'tx', live.identity.tx) } : null,
     xmtp: live.xmtp,
-    goals: live.goals ?? [],
-    todos: live.todos ?? [],
+    goals: byDom(live.goals),
+    todos: byDom(live.todos),
   }
 }
 
 export const EMPTY_LIVE: LiveFile = {
+  fleet: [],
   goals: [],
   todos: [],
   ts: 0,

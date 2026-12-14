@@ -9,6 +9,7 @@ import {
 } from '../mausbot/acp-stdout-guard.mjs'
 import {
   HAVEN_AGENT_TOOL_DENY,
+  loadFleetPlaybooks,
   loadPlaybook,
   parsePlaybook,
   playbookGaps,
@@ -16,6 +17,7 @@ import {
 import {
   buildInitialOpenMausBotConfig,
   formatModelEnv,
+  reconcileOpenMausBotFleet,
   resolveDefaultModelId,
   seedOpenMausBotConfig,
   shellQuote,
@@ -71,6 +73,14 @@ describe('seed-openmausbot', () => {
       config: { cli: '/opt/agent/dsh-acp-wrapper.sh' },
       environment: { DSH_HOME: '/data/dsh' },
     })
+    // Registers isolated per-domain DSH harness engine instances.
+    for (const domain of ['music', 'movies', 'tv', 'games', 'stepmania']) {
+      const inst = cfg.instances[`dsh-${domain}`]
+      expect(inst?.driver).toBe('deepseekAgent')
+      expect(inst?.config?.cli).toBe('/opt/agent/dsh-acp-wrapper.sh')
+      expect(inst?.environment?.DSH_HOME).toBe(`/data/domains/${domain}/dsh`)
+      expect(inst?.environment?.HAVEN_DOMAIN).toBe(domain)
+    }
     // Keeps PRODUCT_FLEET_ADDITIONS alive in OpenMausBot Settings.
     expect(cfg.instances.claude?.driver).toBe('claudeAgent')
     expect(cfg.instances.codex?.driver).toBe('codex')
@@ -97,6 +107,30 @@ describe('seed-openmausbot', () => {
     })
     expect(second.created).toBe(false)
     expect(readFileSync(first.path, 'utf8')).toBe('{"computerName":"User Edited"}\n')
+  })
+
+  it('idempotently reconciles missing dsh-<domain> instances on upgraded volumes without clobbering user settings', () => {
+    const dir = makeTempDir()
+    const cfgPath = join(dir, 'config.json')
+    writeFileSync(cfgPath, JSON.stringify({
+      computerName: 'Custom Box',
+      instances: {
+        deepseek: { driver: 'deepseekAgent', environment: { DSH_HOME: '/data/dsh' } },
+        claude: { driver: 'claudeAgent', customFlag: true },
+      },
+    }, null, 2))
+
+    const res = reconcileOpenMausBotFleet(cfgPath, {})
+    expect(res.updated).toBe(true)
+    expect(res.added).toEqual(['dsh-music', 'dsh-movies', 'dsh-tv', 'dsh-games', 'dsh-stepmania'])
+
+    const after = JSON.parse(readFileSync(cfgPath, 'utf8'))
+    expect(after.computerName).toBe('Custom Box')
+    expect(after.instances.claude.customFlag).toBe(true)
+    expect(after.instances['dsh-stepmania'].environment.DSH_HOME).toBe('/data/domains/stepmania/dsh')
+
+    // Second reconciliation is a pure no-op.
+    expect(reconcileOpenMausBotFleet(cfgPath, {})).toEqual({ updated: false, added: [] })
   })
 
   it('safely single-quotes model env vars with shell metacharacters', () => {
@@ -310,5 +344,47 @@ describe('harold playbook', () => {
     expect(dockerfile).toContain('COPY playbooks/ /opt/playbooks/')
     const entrypoint = readFileSync(new URL('../mausbot/entrypoint.sh', import.meta.url), 'utf8')
     expect(entrypoint).toContain('/opt/playbooks/harold/bot.md')
+  })
+})
+
+describe('multi-domain specialist playbooks', () => {
+  it('loads all 5 domain playbooks with valid bot.md, domain.md cartridge, skills, and <=64KB RIFF WebP avatars', () => {
+    const fleet = loadFleetPlaybooks({})
+    expect(fleet.map(p => p.domainId)).toEqual(['music', 'movies', 'tv', 'games', 'stepmania'])
+    expect(fleet.map(p => p.name)).toEqual(['Harold', 'Criterion', 'Showrunner', 'Romulus', 'Stepper'])
+
+    for (const pb of fleet) {
+      expect(pb.instanceId).toBe(`dsh-${pb.domainId}`)
+      expect(pb.soul.length).toBeGreaterThan(200)
+      expect(pb.domainMdPath).toBeTruthy()
+      expect(readFileSync(pb.domainMdPath!, 'utf8').length).toBeGreaterThan(300)
+      expect(pb.skills.length).toBeGreaterThanOrEqual(3)
+      expect(pb.avatarFile).toBeTruthy()
+      expect(existsSync(pb.avatarFile!)).toBe(true)
+      expect(statSync(pb.avatarFile!).size).toBeLessThanOrEqual(64 * 1024)
+      expect(readFileSync(pb.avatarFile!).subarray(0, 4).toString()).toBe('RIFF')
+    }
+  })
+
+  it('detects when a legacy bot needs modelSelection rebound from monolithic deepseek to dsh-<domain>', () => {
+    const legacyBot = {
+      name: 'Harold',
+      soul: 'You are Harold',
+      toolScope: { deny: ['mcp:agents:*'] },
+      avatarUrl: '/api/attachments/a.webp',
+      modelSelection: { instanceId: 'deepseek', model: 'spark/test' },
+    }
+    expect(playbookGaps(legacyBot, null, 'dsh-music').instanceNeedsBind).toBe(true)
+    const boundBot = {
+      ...legacyBot,
+      modelSelection: { instanceId: 'dsh-music', model: 'spark/test' },
+    }
+    expect(playbookGaps(boundBot, null, 'dsh-music').instanceNeedsBind).toBe(false)
+    // Never clobbers an explicit user switch to another provider family (e.g. claude).
+    const userClaudeBot = {
+      ...legacyBot,
+      modelSelection: { instanceId: 'claude', model: 'claude-sonnet' },
+    }
+    expect(playbookGaps(userClaudeBot, null, 'dsh-music').instanceNeedsBind).toBe(false)
   })
 })

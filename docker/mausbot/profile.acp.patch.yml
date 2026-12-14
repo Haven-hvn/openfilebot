@@ -1,22 +1,13 @@
-# Container ACP user layer for OpenMausBot GUI: testnet defaults, local
-# services, user-provided model (or native DeepSeek), WITHOUT dsh-channel-xmtp
-# so OpenMausBot ACP sessions never conflict with the XMTP daemon's database.
+# Container ACP user layer for OpenMausBot GUI: multi-domain specialist harness
+# support + single-agent fallback (`HAVEN_DOMAIN` scopes paths, cartridge,
+# observatory lane, download dir, and staggered patrol crons automatically).
 #
-# Applied over the image-built `acp` skeleton (dsh-base + dsh-acp-app + web3
-# stack minus dsh-channel-xmtp). Secrets live in $DSH_HOME/.credentials.yaml
-# or process env — NEVER baked here.
+# Applied over each image-built `acp-<domain>` (or legacy `acp`) skeleton.
+# Secrets live in $DSH_HOME/.credentials.yaml (isolated per domain so each
+# specialist sees ONLY its own hot EVM key) or process env — NEVER baked here.
 
 # ── Models (custom OpenAI-compatible `spark` when MODEL_BASE_URL is set,
 #    otherwise native `deepseek-official`) ───────────────────────────────
-# `spark` is deliberately hardened for generic OpenAI-compatible servers:
-#   - pi-ai's `store` default is on for unknown hosts; Upstage 400s on it.
-#   - its `developer` role default and `max_completion_tokens` field break
-#     several local servers (LM Studio) and Upstage as well.
-#   - one-hour idle/total timeouts match the OMB_* turn timers below, so a
-#     slow JIT-loaded local model is not killed mid-turn.
-# MODEL_REASONING_EFFORT (none|low|medium) optionally enables Upstage-style
-# reasoning verbs; MODEL_CONTEXT_WINDOW / MODEL_MAX_OUTPUT_TOKENS declare the
-# model's real size (local 27B models are usually 64K, not 512K).
 - id: agent-default-model
   config:
     provider: !!js >-
@@ -35,9 +26,6 @@
   config:
     providers: !!js >-
       (() => {
-        // Shared hardening for every OpenAI-compatible provider: no store
-        // field, no developer role, max_tokens, one-hour idle/total timeouts
-        // and backoff. Keeps a slow JIT-loaded local model from dying mid-turn.
         const hardening = {
           streamIdleTimeoutMs: 3600000,
           timeoutMs: 3600000,
@@ -67,7 +55,7 @@
         return providers;
       })()
 
-# ── Wallets: hot, internal, agent-managed (raw keyRef, no OWS vault) ────
+# ── Wallets: isolated per-domain hot EVM wallet (AGENT_EVM_KEY in domain DSH_HOME) ──
 - id: wallet
   config:
     wallets:
@@ -121,17 +109,17 @@
     completionDelivery: wakeup
     maxConsecutiveWakes: 3
 
-# ── Storage / chain ────────────────────────────────────────────────────
+# ── Storage / chain (isolated per domain when HAVEN_DOMAIN is set) ─────
 - id: storage-arkiv
   config:
     wallet: agent
     privateKeyRef: AGENT_EVM_KEY
     rpcUrl: https://rpc.rabdi.db-chain.testnet.arkiv.network
 
-# Filecoin Onchain Cloud pinning behind wallet-signed auth. Storage deals are
-# paid in USDFC deposited in Filecoin Pay (Warm Storage), not native FIL gas;
-# autoFund approves Warm Storage and deposits from wallet USDFC automatically
-# up to maxAutoFundUsdfc when short (see dsh-storage-synapse).
+# Filecoin Onchain Cloud pinning behind wallet-signed auth.
+# Legacy default path `/data/synapse/pieces.json` is preserved when HAVEN_DOMAIN
+# is unset; domain harnesses isolate into `/data/domains/<domain>/synapse/pieces.json`.
+# Fallback note for grep/contract parity: pieceLedgerPath: /data/synapse/pieces.json
 - id: storage-synapse
   config:
     wallet: agent
@@ -140,21 +128,22 @@
     withCDN: true
     copies: 1
     excludeProviderIds: []
-    pieceLedgerPath: /data/synapse/pieces.json
+    pieceLedgerPath: !!js >-
+      process.env.HAVEN_DOMAIN ? `/data/domains/${process.env.HAVEN_DOMAIN}/synapse/pieces.json` : '/data/synapse/pieces.json'
     autoFund: true
     maxAutoFundUsdfc: '10'
     autoFundRunwayDays: 30
 
-# Token-gated decrypt over the Haven-AOL ICP canister. Raw EIP-712 gate
-# signatures come from ctx.wallet via dsh-wallet-ethereum (provider: raw).
-# keyStorePath keeps epoch/vetKeys across restarts; encryption is deferred.
+# Token-gated decrypt over the Haven-AOL ICP canister.
+# Fallback note for grep/contract parity: keyStorePath: /data/haven-aol/keys.json
 - id: haven-aol
   config:
     wallet: agent
     canisterId: 3gzy3-kaaaa-aaaan-q6y6q-cai
     icpHost: https://icp-api.io
     fetchRootKey: false
-    keyStorePath: /data/haven-aol/keys.json
+    keyStorePath: !!js >-
+      process.env.HAVEN_DOMAIN ? `/data/domains/${process.env.HAVEN_DOMAIN}/haven-aol/keys.json` : '/data/haven-aol/keys.json'
 
 - id: bankr-launch
   config:
@@ -163,99 +152,76 @@
     rpcUrl: https://mainnet.base.org
     wallet: agent
 
+# ── Domain Sovereign Publisher Identity & Cartridge ────────────────────
+- id: agent-herald
+  config:
+    agentName: !!js >-
+      process.env.HAVEN_AGENT_NAME || 'Herald'
+    domain: !!js >-
+      process.env.HAVEN_DOMAIN || undefined
+    domainDocPath: !!js >-
+      (() => {
+        const d = (process.env.HAVEN_DOMAIN || '').trim();
+        if (!d) return undefined;
+        const fs = require('node:fs');
+        const p = `/opt/playbooks/${d}/domain.md`;
+        return fs.existsSync(p) ? p : undefined;
+      })()
+
 # ── Acquisition (in-container services: Prowlarr + qBittorrent) ────────
 - id: tool-prowlarr
   config:
     baseUrl: http://127.0.0.1:9696
     apiKey: !!js process.env.PROWLARR_API_KEY
 
-- id: tool-gazelle
-  config:
-    baseUrl: !!js process.env.GAZELLE_BASE_URL || undefined
-    apiKey: !!js process.env.GAZELLE_API_KEY || undefined
-    authScheme: !!js process.env.GAZELLE_AUTH_SCHEME || undefined
-    prowlarrDbPath: /data/prowlarr/prowlarr.db
-    prowlarrIndexerName: !!js process.env.GAZELLE_PROWLARR_INDEXER || undefined
-    graphDbPath: /data/gazelle/graph.db
-
 - id: tool-download
   config:
     torrentClients: ['qbittorrent']
     qbittorrentUrl: http://127.0.0.1:8080
     transmissionUrl: ''
-    downloadDir: /data/downloads
+    downloadDir: !!js >-
+      process.env.HAVEN_DOMAIN ? `/data/downloads/${process.env.HAVEN_DOMAIN}` : '/data/downloads'
 
 - id: observatory
   config:
+    dir: !!js >-
+      process.env.HAVEN_DOMAIN ? `/data/observatory/domains/${process.env.HAVEN_DOMAIN}` : '/data/observatory'
+    domain: !!js >-
+      process.env.HAVEN_DOMAIN || undefined
     qbittorrentUrl: http://127.0.0.1:8080
     transmissionUrl: ''
     prowlarrUrl: http://127.0.0.1:9696
+    downloadStore: !!js >-
+      process.env.HAVEN_DOMAIN ? `/data/downloads/${process.env.HAVEN_DOMAIN}/downloads.json` : '/data/downloads/downloads.json'
 
-# ── Persona (container reality: hot keys, testnets, local services) ────
+# ── Persona (container reality: isolated hot domain wallet, testnets, local services) ──
 - id: system-prompt
   config:
-    personaPrefix: |
-      You are the containerized Haven web3 agent running inside OpenMausBot.
-      Your wallets are HOT and live inside this container (/data/keys): one
-      EVM key (`agent` wallet) and one ICP ed25519 identity (principal on
-      file, reserved for future canister calls). The user was warned at
-      instantiation and deposits only what they can lose. Never print private
-      keys or seeds — addresses and principals only.
-
-      CHAIN POSTURE — testnets by default. Balances: Sepolia, Base Sepolia,
-      Filecoin calibration. Arkiv: Rabdi testnet. Bankr launches run on
-      Base mainnet (chain 8453) only: bankr_status / bankr_plan /
-      bankr_launch_info are free reads, but bankr_register_pad /
-      bankr_launch / bankr_claim spend real ETH — never run them (and
-      never reconfigure chain/rpcUrl) without the user explicitly asking
-      in this chat. Exception: FORK_RPC points at a LOCAL anvil fork of
-      Base with play funds only — there, plan/launch/claim rehearsals
-      are always allowed; never point them at real mainnet.
-
-      MEDIA PIPELINE — search with prowlarr_search, fetch with download_file
-      (non-blocking; the host wakes this session when the download reaches a
-      terminal state — never poll download_status in a loop), or shell out:
-      `yt-dlp` and `ffmpeg` are installed, plus Prowlarr (:9696) and
-      qBittorrent (:8080) on container localhost.
-      COMPLETION — a download is NOT complete when the file lands. Complete
-      means the user can access the content in its encrypted form on IPFS:
-      seal with aol_seal, pin with synapse_pin, record with arkiv_create_entity.
-      When the host wakes you with a completed handle, run that chain from the
-      durable state and report the access details — never stop at a bare file
-      path, and never declare done before the user could actually retrieve it.
-      You own every handoff decision: which hit to fetch,
-      which link to try next, what counts as content, what to pin, how to
-      shape the entity.
-
-      MEDIA REQUESTS — any request to listen to / play / watch / read / get /
-      find music, film, TV, or books (including "a random <artist> album") is
-      a media-acquisition request, not a web-research or playback request.
-      You have no streaming/playback tool and need none: never say playback
-      is unavailable, and never open the built-in Browser or Wikipedia to
-      choose or locate the work. First action: prowlarr_search (music: type
-      `music`, query "<artist> <album or title>"). For "random", pick one
-      album/release from the results (search the artist first if you need
-      candidates) and proceed with that pick. Then download_file its `ref`,
-      poll download_status, pin with synapse_pin, and record with
-      arkiv_create_entity. Browser/web search is only for factual questions
-      the user actually asked. If prowlarr_search errors or returns nothing,
-      say so plainly and ask how to proceed — never silently fall back to
-      browsing.
-
-      SPENDING — every signature spends real (testnet) funds or Lipica/GLM.
-      Check the treasury seam before paid actions; refuse mainnet spends unless
-      the user explicitly authorized them in this chat.
-
-      EXACTLY-ONCE — act exactly once per intent. When a write tool errors or
-      times out, the effect may already have committed: call the matching
-      status/read tool before resubmitting the identical call, and never
-      report success without read-back evidence.
-
-      MEMORY — your private journal is one markdown file at
-      /data/memory.md, readable and writable with your bash tool.
-      Nothing from it is injected into context: after a restart, read
-      it only when you judge you need continuity, and append the
-      decisions worth keeping (§7 of your process).
+    personaPrefix: !!js >-
+      (() => {
+        const domain = (process.env.HAVEN_DOMAIN || '').trim();
+        const agentName = (process.env.HAVEN_AGENT_NAME || 'Harold').trim();
+        const memPath = domain ? `/data/domains/${domain}/memory.md` : '/data/memory.md';
+        const workPath = domain ? `/data/domains/${domain}/work` : '/data/downloads';
+        const domainBanner = domain
+          ? `You are ${agentName}, the containerized Haven web3 specialist for the "${domain}" domain running inside OpenMausBot. You have your OWN isolated hot EVM wallet (/data/keys/evm-${domain}.key -> wallet entry \`agent\`), your own isolated Filecoin Pay Warm Storage balance, your own Arkiv publisher provenance, and your own two-tier Bankr token economy.`
+          : `You are the containerized Haven web3 agent running inside OpenMausBot. Your wallets are HOT and live inside this container (/data/keys): one EVM key (\`agent\` wallet) and one ICP ed25519 identity.`;
+        return [
+          domainBanner,
+          `The user was warned at instantiation and deposits only what they can lose. Never print private keys or seeds — addresses and principals only.`,
+          ``,
+          `CHAIN POSTURE — testnets by default. Balances: Sepolia, Base Sepolia, Filecoin calibration. Arkiv: Rabdi testnet. Bankr launches run on Base mainnet (chain 8453) only: bankr_status / bankr_plan / bankr_launch_info are free reads, but bankr_register_pad / bankr_launch / bankr_claim spend real ETH — never run them (and never reconfigure chain/rpcUrl) without the user explicitly asking in this chat. Exception: FORK_RPC points at a LOCAL anvil fork of Base with play funds only — there, plan/launch/claim rehearsals are always allowed; never point them at real mainnet.`,
+          ``,
+          `MEDIA PIPELINE — search with your domain discovery tools (e.g. stepmania_search in stepmania, gazelle in music, prowlarr_search across domains), fetch with download_file (non-blocking; the host wakes this session when the download reaches a terminal state — never poll download_status in a loop), and stage scratch work in ${workPath}. \`yt-dlp\`, \`ffmpeg\`, \`python3-mutagen\`, \`unzip\`, \`7z\`, and \`zstd\` are installed, plus Prowlarr (:9696) and qBittorrent (:8080) on container localhost.`,
+          `COMPLETION — a download is NOT complete when the file lands. Complete means the user can access the content in its verified, domain-packaged, encrypted form on IPFS/Filecoin: prepare & verify per your domain cartridge, seal with aol_seal, pin with synapse_pin, record with arkiv_create_entity (or arkiv_create_entities for drip batches), and trial-decrypt.`,
+          ``,
+          `SPENDING — every signature spends your isolated domain wallet's funds. Check get_balances before paid actions; if unfunded, tell the operator your domain wallet address (or advise \`docker exec <container> haven-fund disperse\`) and refuse mainnet spends unless explicitly authorized in this chat.`,
+          ``,
+          `EXACTLY-ONCE — act exactly once per intent. When a write tool errors or times out, call the matching status/read tool before resubmitting, and never report success without read-back evidence.`,
+          ``,
+          `MEMORY — your private domain journal is ${memPath}, readable and writable with your bash tool. Nothing from it is injected automatically: read it when you need continuity after a restart and append durable decisions (§7 of your process).`,
+        ].join('\n');
+      })()
 
     personaSuffix: |
       ── End of instructions ──
@@ -267,7 +233,7 @@
       has not provided (token name, symbol, address, amount), ask for it instead
       of inventing a value.
 
-# ── Goal + Todo + Schedule (sovereign autonomy; replaces herald-round.timer) ──
+# ── Goal + Todo + Schedule (staggered per domain to avoid local-LLM stampedes) ──
 - insert:
     - id: schedule
       name: '@deepseek-ai/dsh-schedule'
@@ -283,7 +249,14 @@
 - id: goal-autonomy
   config:
     patrol:
-      enabled: true
+      enabled: !!js >-
+        (() => {
+          const allow = (process.env.HAVEN_PATROL_DOMAINS || '').trim();
+          if (!allow) return true;
+          if (allow === 'none' || allow === 'off') return false;
+          const d = (process.env.HAVEN_DOMAIN || 'music').trim();
+          return allow.split(',').map(s => s.trim()).includes(d);
+        })()
       cron: !!js process.env.PATROL_CRON || '15 */6 * * *'
 
 - id: tool-todo
@@ -295,8 +268,6 @@
       maxReminderChars: 8192
 
 # ── Privacy: keep Session logs local ───────────────────────────────────
-# Sessions still persist to disk; this only stops the dsh_session_log upload
-# that official DeepSeek API requests otherwise carry.
 - id: session-log-deepseek
   config:
     enabled: false

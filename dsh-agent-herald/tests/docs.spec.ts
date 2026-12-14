@@ -225,6 +225,37 @@ describe('section registration', () => {
   it('package root resolves to the directory holding the docs', () => {
     expect(loadAgentDoc('soul.md', packageRoot())).toContain('Herald')
   })
+
+  it('mounts optional agent:domain cartridge and specializes agentName when configured', () => {
+    const section = vi.fn()
+    apply(
+      { systemPrompt: { section } } as never,
+      {
+        agentName: 'Stepper',
+        domain: 'stepmania',
+        domainDocPath: 'reference/aol-protocol.md',
+      },
+    )
+    expect(section).toHaveBeenCalledTimes(5)
+    const calls = section.mock.calls.map(call => call[0] as { name: string; order: number; text: string })
+    expect(calls.map(c => c.name)).toEqual([
+      'agent:soul',
+      'agent:process',
+      'agent:workflow',
+      'agent:aol-protocol',
+      'agent:domain',
+    ])
+    const sorted = [...calls].sort((a, b) => a.order - b.order)
+    expect(sorted.map(c => c.name)).toEqual([
+      'agent:soul',
+      'agent:process',
+      'agent:workflow',
+      'agent:domain',
+      'agent:aol-protocol',
+    ])
+    expect(calls[0]?.text).toContain('You are **Stepper** (stepmania domain), a sovereign release agent.')
+    expect(calls[1]?.text).toContain('# Stepper (stepmania domain) — process')
+  })
 })
 
 describe('assembled prompt (real registry)', () => {

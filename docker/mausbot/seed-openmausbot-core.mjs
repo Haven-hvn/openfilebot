@@ -1,21 +1,27 @@
 #!/usr/bin/env node
 /**
- * seed-openmausbot-core.mjs — First-boot seeding for `/data/openmausbot/config.json`
- * and safe POSIX-shell serialization for `/data/keys/model.env`.
+ * seed-openmausbot-core.mjs — First-boot seeding & idempotent fleet reconciliation
+ * for `/data/openmausbot/config.json` and safe POSIX-shell serialization for
+ * `/data/keys/model.env`.
  *
- * Pre-wires OpenMausBot's built-in `deepseek` engine (`deepseekAgent` driver)
- * to `/opt/agent/dsh-acp-wrapper.sh` (the containerized Haven web3 ACP profile)
- * and sets it as the default model selection for new bots, while preserving the
- * rest of OpenMausBot's provider fleet via `PRODUCT_FLEET_ADDITIONS`.
+ * Pre-wires OpenMausBot with:
+ *   - One dedicated `deepseekAgent` engine instance per active Haven domain
+ *     (`instances["dsh-<domain>"]` -> `/opt/agent/dsh-acp-wrapper.sh` with
+ *     isolated `DSH_HOME=/data/domains/<domain>/dsh` and `HAVEN_DOMAIN=<domain>`),
+ *   - Legacy `instances.deepseek` alias pointing at the primary `music` harness,
+ *   - `claude`, `codex`, and `grok` so `PRODUCT_FLEET_ADDITIONS` stay alive in Settings.
  *
- * Secrets (API keys, EVM keys, Prowlarr keys) are NEVER written to config.json.
- * Existing config files are left untouched so user edits in Settings persist.
+ * Secrets (API keys, EVM keys, mnemonics, Prowlarr keys) are NEVER written to config.json.
+ * User edits in existing `config.json` files are preserved; `reconcileOpenMausBotFleet`
+ * only adds missing `dsh-<domain>` instances without overwriting existing entries.
  */
-import { chmodSync, existsSync, mkdirSync, writeFileSync } from 'node:fs';
+import { chmodSync, existsSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs';
 import { dirname, join } from 'node:path';
+import { resolveActiveDomains } from './domains.mjs';
 
 export const DEFAULT_DSH_WRAPPER = '/opt/agent/dsh-acp-wrapper.sh';
 export const DEFAULT_DSH_HOME = '/data/dsh';
+export const DEFAULT_DOMAINS_ROOT = '/data/domains';
 
 const MODEL_ENV_KEYS = [
   'MODEL_BASE_URL',
@@ -78,16 +84,41 @@ export function resolveDefaultModelId(env = process.env) {
 }
 
 /**
+ * Build the `instances` entry for a single specialist domain harness.
+ */
+export function buildDomainInstanceConfig(domainSpec, env = process.env) {
+  const cli = String(env.HAVEN_DSH_WRAPPER ?? '').trim() || DEFAULT_DSH_WRAPPER;
+  const domainsRoot = String(env.HAVEN_DOMAINS_ROOT ?? '').trim() || DEFAULT_DOMAINS_ROOT;
+  return {
+    driver: 'deepseekAgent',
+    displayName: domainSpec.displayName,
+    icon: { kind: 'preset', preset: 'deepseek' },
+    config: { cli },
+    environment: {
+      DSH_HOME: `${domainsRoot}/${domainSpec.id}/dsh`,
+      HAVEN_DOMAIN: domainSpec.id,
+      HAVEN_AGENT_NAME: domainSpec.agentName,
+      PATROL_CRON: domainSpec.patrolCron,
+    },
+  };
+}
+
+/**
  * Build an OpenMausBot `config.json` document conforming to `appConfigSchema`.
- * Includes `claude`, `codex`, and `grok` alongside `deepseek` so OpenMausBot's
- * `instanceConfigs()` keeps `PRODUCT_FLEET_ADDITIONS` (OpenAI, OpenRouter,
- * Claude API, etc.) available in Settings → AI → Providers.
+ * Includes `deepseek` (back-compat primary) + `dsh-<domain>` for every active
+ * domain alongside `claude`, `codex`, and `grok`.
  */
 export function buildInitialOpenMausBotConfig(env = process.env) {
   const defaultModel = resolveDefaultModelId(env);
   const serverName = String(env.OMB_SERVER_NAME ?? '').trim() || 'Haven Web3 Agent';
   const dshHome = String(env.DSH_HOME ?? '').trim() || DEFAULT_DSH_HOME;
   const cli = String(env.HAVEN_DSH_WRAPPER ?? '').trim() || DEFAULT_DSH_WRAPPER;
+  const activeDomains = resolveActiveDomains(env);
+
+  const domainInstances = {};
+  for (const spec of activeDomains) {
+    domainInstances[spec.instanceId] = buildDomainInstanceConfig(spec, env);
+  }
 
   const selection = {
     instanceId: 'deepseek',
@@ -116,6 +147,7 @@ export function buildInitialOpenMausBotConfig(env = process.env) {
           DSH_HOME: dshHome,
         },
       },
+      ...domainInstances,
       claude: { driver: 'claudeAgent' },
       codex: { driver: 'codex' },
       grok: { driver: 'grokAgent' },
@@ -125,12 +157,18 @@ export function buildInitialOpenMausBotConfig(env = process.env) {
 
 /**
  * Seed `<dataDir>/config.json` if it does not already exist.
- * Returns `{ created: boolean, path: string, defaultModel: string }`.
+ * Existing files are left byte-for-byte untouched unless `{ reconcileFleet: true }`
+ * is explicitly requested (used on upgraded `:mausbot` volumes that already have an
+ * `instances` block from single-agent Harold).
  */
-export function seedOpenMausBotConfig(dataDir, env = process.env) {
+export function seedOpenMausBotConfig(dataDir, env = process.env, options = {}) {
   const configPath = join(dataDir, 'config.json');
   const defaultModel = resolveDefaultModelId(env);
   if (existsSync(configPath)) {
+    if (options.reconcileFleet) {
+      const reconciled = reconcileOpenMausBotFleet(configPath, env);
+      return { created: false, reconciled: reconciled.added, path: configPath, defaultModel };
+    }
     return { created: false, path: configPath, defaultModel };
   }
   mkdirSync(dirname(configPath), { recursive: true, mode: 0o700 });
@@ -140,6 +178,32 @@ export function seedOpenMausBotConfig(dataDir, env = process.env) {
   return { created: true, path: configPath, defaultModel };
 }
 
-// No top-level execution: this module is imported by unit tests and the
-// Docker build's import gate. The executable entry point is
-// seed-openmausbot.mjs, which owns the CLI argument handling.
+/**
+ * Idempotently upsert any missing `dsh-<domain>` engine instances into an existing
+ * OpenMausBot `config.json` that already carries an `instances` object, without
+ * modifying `computerName`, user-edited instances, or API providers.
+ */
+export function reconcileOpenMausBotFleet(configPath, env = process.env) {
+  if (!existsSync(configPath)) return { updated: false, added: [] };
+  let doc;
+  try {
+    doc = JSON.parse(readFileSync(configPath, 'utf8'));
+  } catch {
+    return { updated: false, added: [] };
+  }
+  if (!doc || typeof doc !== 'object' || !doc.instances || typeof doc.instances !== 'object') {
+    return { updated: false, added: [] };
+  }
+  const activeDomains = resolveActiveDomains(env);
+  const added = [];
+  for (const spec of activeDomains) {
+    if (!doc.instances[spec.instanceId]) {
+      doc.instances[spec.instanceId] = buildDomainInstanceConfig(spec, env);
+      added.push(spec.instanceId);
+    }
+  }
+  if (added.length === 0) return { updated: false, added: [] };
+  writeFileSync(configPath, `${JSON.stringify(doc, null, 2)}\n`, { mode: 0o600 });
+  try { chmodSync(configPath, 0o600); } catch { /* best effort */ }
+  return { updated: true, added };
+}

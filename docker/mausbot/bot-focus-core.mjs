@@ -126,8 +126,9 @@ export function loadPlaybook(domainId = 'music') {
   const parsed = parsePlaybook(readFileSync(botMdPath, 'utf8'));
   const skills = parsed.skills.map(name => {
     const md = readFileSync(join(dir, 'skills', name, 'SKILL.md'), 'utf8');
-    const { description, text } = parseSkillMd(md);
-    return { name, description, source: `haven-${spec.id}-playbook`, text, enabled: true, warnings: [] };
+    const { description } = parseSkillMd(md);
+    // The server re-parses `text` and rejects it unless its frontmatter name equals `name`; send the whole file.
+    return { name, description, source: `haven-${spec.id}-playbook`, text: md, enabled: true, warnings: [] };
   });
   return {
     ...parsed,
@@ -312,12 +313,14 @@ export async function main() {
           });
         } catch (e) {
           log(`FAILED to create ${playbook.name} (${playbook.domainId}) -`, e.message);
-          process.exit(1);
+          allSettled = false;
+          continue;
         }
         const botId = created?.bot?.id;
         if (!botId) {
           log(`FAILED to create ${playbook.name} - no bot id in response`);
-          process.exit(1);
+          allSettled = false;
+          continue;
         }
         try {
           const url = await uploadAvatar(playbook);
@@ -329,7 +332,7 @@ export async function main() {
           log(`created domain bot and bound to ${playbook.instanceId}:`, playbook.name, botId);
         } catch (e) {
           log(`FAILED to apply playbook to created bot ${playbook.name} -`, e.message);
-          process.exit(1);
+          allSettled = false;
         }
       } else {
         const gaps = playbookGaps(existing, appliedAvatar, playbook.instanceId);
@@ -345,7 +348,7 @@ export async function main() {
             log(`applied playbook (${playbook.domainId} -> ${playbook.instanceId}) to bot`, existing.name || existing.id);
           } catch (e) {
             log('FAILED to apply playbook to', existing?.name || existing?.id, '-', e.message);
-            process.exit(1);
+            allSettled = false;
           }
         } else {
           if (gaps.instanceNeedsBind) {
@@ -377,7 +380,7 @@ export async function main() {
               }
             } catch (e) {
               log('FAILED to link avatar to', existing?.name || existing?.id, '-', e.message);
-              process.exit(1);
+              allSettled = false;
             }
           } else if (!gaps.instanceNeedsBind) {
             log(`bot ${existing.name} (${playbook.domainId}) matches playbook; leaving untouched`);

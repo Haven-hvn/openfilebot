@@ -11,7 +11,8 @@ describe('dashboard ui', () => {
   })
 
   it('renders all nine panels and fetches them from /snapshot', () => {
-    expect(page).toContain("fetch('/snapshot?since=' + since)")
+    expect(page).toContain("'/snapshot?since=' + encodeURIComponent(since)")
+    expect(page).toContain('fetch(q)')
     for (const id of ['status', 'downloads', 'treasury', 'balances', 'burn', 'tokens', 'revenue', 'launches', 'catalog']) {
       expect(page).toContain("'" + id + "'")
     }

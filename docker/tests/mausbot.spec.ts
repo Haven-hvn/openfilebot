@@ -366,6 +366,16 @@ describe('multi-domain specialist playbooks', () => {
     }
   })
 
+  it('ships each skill as the whole SKILL.md so the server frontmatter name check passes', () => {
+    for (const pb of loadFleetPlaybooks({})) {
+      for (const skill of pb.skills) {
+        expect(skill.text.startsWith('---')).toBe(true)
+        expect(skill.text).toContain(`name: ${skill.name}`)
+        expect(skill.text).toMatch(/^description:\s*\S/m)
+      }
+    }
+  })
+
   it('detects when a legacy bot needs modelSelection rebound from monolithic deepseek to dsh-<domain>', () => {
     const legacyBot = {
       name: 'Harold',

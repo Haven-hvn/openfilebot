@@ -422,7 +422,10 @@ function loadSystemOnboardingSkill() {
   ];
   for (const p of candidates) {
     if (existsSync(p)) {
-      return { name: 'indexer-onboarding', content: readFileSync(p, 'utf8') };
+      const content = readFileSync(p, 'utf8');
+      const desc = /^description:\s*(.+)$/m.exec(content)?.[1]?.trim()
+        || 'Conversational onboarding for connecting private or keyed Prowlarr indexers.';
+      return { name: 'indexer-onboarding', description: desc, content };
     }
   }
   return null;

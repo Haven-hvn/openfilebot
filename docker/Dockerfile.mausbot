@@ -201,12 +201,16 @@ RUN cd /opt/stack && pnpm install --no-frozen-lockfile --ignore-scripts \
 # native tools (`dsh-tool-gazelle` exclusively in `acp-music`;
 # `dsh-tool-stepmania` exclusively in `acp-stepmania`):
 RUN CORE_PLUGINS="/opt/stack/dsh-exactly-once /opt/stack/dsh-wallet /opt/stack/dsh-wallet-ethereum /opt/stack/dsh-wallet-tools /opt/stack/dsh-treasury /opt/stack/dsh-storage-synapse /opt/stack/dsh-arkiv /opt/stack/dsh-erc8004 /opt/stack/dsh-bankr-launch /opt/stack/dsh-haven-aol /opt/stack/dsh-persona /opt/stack/dsh-tool-prowlarr /opt/stack/dsh-tool-download /opt/stack/dsh-observatory /opt/stack/dsh-agent-herald /opt/stack/dsh-goal-autonomy" \
+    && for dom in music movies tv games stepmania; do \
+         DSH_HOME=/opt/dsh-skel dsh --profile "acp-$dom" --from-default-profile acp --dump-default-config > /dev/null; \
+       done \
     && DSH_HOME=/opt/dsh-skel dsh plugin --profile acp add $CORE_PLUGINS /opt/stack/dsh-tool-gazelle \
     && DSH_HOME=/opt/dsh-skel dsh plugin --profile acp-music add $CORE_PLUGINS /opt/stack/dsh-tool-gazelle \
     && DSH_HOME=/opt/dsh-skel dsh plugin --profile acp-movies add $CORE_PLUGINS \
     && DSH_HOME=/opt/dsh-skel dsh plugin --profile acp-tv add $CORE_PLUGINS \
     && DSH_HOME=/opt/dsh-skel dsh plugin --profile acp-games add $CORE_PLUGINS \
     && DSH_HOME=/opt/dsh-skel dsh plugin --profile acp-stepmania add $CORE_PLUGINS /opt/stack/dsh-tool-stepmania \
+    && node -e "const fs=require('fs'); for(const p of ['acp','acp-music','acp-movies','acp-tv','acp-games','acp-stepmania']){const b=JSON.parse(fs.readFileSync('/opt/dsh-skel/profiles/'+p+'/package.json','utf8')).dsh?.profile?.bundles||[]; if(!b.includes('@deepseek-ai/dsh-acp-app')) throw new Error(p+' missing @deepseek-ai/dsh-acp-app');} console.log('acp-app bundle gate: OK');" \
     && cat /opt/agent/profile.acp.patch.yml /opt/agent/profile.acp.music.patch.yml > /tmp/music.patch.yml \
     && for prof in acp acp-music; do \
          DSH_HOME=/opt/dsh-skel dsh --profile "$prof" --dump-default-config > /dev/null \

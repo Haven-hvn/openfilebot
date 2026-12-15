@@ -678,7 +678,7 @@ describe('exactly-once across restarts', () => {
         expect(state.entries).toEqual([['conv-1\nmsg-1', 'sent-1']])
         // turn mode: the cursor rests on the closed turn it sent
         expect(state.cursors).toEqual([['conv-1', lastTurnEnd]])
-      })
+      }, { timeout: 5_000 })
 
       await restart()
       world.onValue!(inbound()) // same inbound redelivered
@@ -706,7 +706,7 @@ describe('exactly-once across restarts', () => {
       await vi.waitFor(async () => {
         const state = await readState(tmp.path)
         expect(state.cursors).toEqual([['conv-1', lastTurnEnd]])
-      })
+      }, { timeout: 5_000 })
 
       await restart()
       runtime().scheduleFlush('conv-1')

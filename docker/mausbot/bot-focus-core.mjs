@@ -21,6 +21,7 @@
  * Disable with OMB_BOT_FOCUS_OFF=1.
  */
 import { readFileSync, writeFileSync, existsSync } from 'node:fs';
+import { execFileSync } from 'node:child_process';
 import { join, dirname } from 'node:path';
 import { randomUUID } from 'node:crypto';
 import { fileURLToPath } from 'node:url';
@@ -292,19 +293,19 @@ async function applyPlaybook(botId, playbook, avatarUrl, defaultModel) {
  * thread still has only that untouched greeting. Best-effort; never throws.
  */
 async function rewriteDefaultGreeting(threadId, playbook) {
-  if (!threadId) return;
+  if (!threadId) return false;
   const dbPath = join(DATA_DIR, 'messages.db');
-  if (!existsSync(dbPath)) return;
+  if (!existsSync(dbPath)) return false;
   try {
     const { DatabaseSync } = await import('node:sqlite');
     const db = new DatabaseSync(dbPath);
     try {
       const rows = db.prepare('SELECT id, role, kind, text, json FROM messages WHERE thread_id = ?').all(threadId);
-      if (rows.length !== 1) return;
+      if (rows.length !== 1) return false;
       const row = rows[0];
-      if (row.role !== 'bot' || row.kind !== 'text') return;
+      if (row.role !== 'bot' || row.kind !== 'text') return false;
       const genericRe = /^Hi(?:\s+[^,]+)?,\s+I'm\s+.+\.\s+What would you like me to do\?$/;
-      if (!genericRe.test(String(row.text || '').trim())) return;
+      if (!genericRe.test(String(row.text || '').trim())) return false;
       const greeting = buildDomainGreeting(playbook);
       let parsed = {};
       try { parsed = JSON.parse(row.json); } catch { /* ignore */ }
@@ -313,11 +314,27 @@ async function rewriteDefaultGreeting(threadId, playbook) {
       parsed.text = greeting;
       db.prepare('UPDATE messages SET text = ?, json = ?, search_text = ? WHERE thread_id = ? AND id = ?')
         .run(greeting, JSON.stringify(parsed), greeting, threadId, row.id);
+      return true;
     } finally {
       db.close();
     }
   } catch (e) {
     log(`could not customize default greeting for ${playbook.name} (${e.message}); continuing`);
+    return false;
+  }
+}
+
+function flushGreetingCache() {
+  const sock = process.env.SUPERVISOR_SOCK || '/data/supervisor.sock';
+  if (!existsSync(sock)) return;
+  try {
+    execFileSync('supervisorctl', ['-s', `unix://${sock}`, 'restart', 'openmausbot'], {
+      stdio: 'ignore',
+      timeout: 15_000,
+    });
+    log('restarted openmausbot to flush in-memory greeting cache');
+  } catch (e) {
+    log(`could not restart openmausbot after greeting rewrite (${e.message}); continuing`);
   }
 }
 
@@ -368,6 +385,7 @@ export async function main() {
 
   const appliedAvatars = new Map(playbooks.map(pb => [pb.domainId, readAppliedAvatar(pb.domainId)]));
   const repatchUntil = Date.now() + REPATCH_WINDOW_MS;
+  let greetingsRewritten = false;
 
   for (;;) {
     const bots = readBots();
@@ -410,7 +428,9 @@ export async function main() {
             appliedAvatars.set(playbook.domainId, url);
             writeAppliedAvatar(playbook.domainId, url);
           }
-          await rewriteDefaultGreeting(created?.bot?.threadId, playbook);
+          if (await rewriteDefaultGreeting(created?.bot?.threadId, playbook)) {
+            greetingsRewritten = true;
+          }
           log(`created domain bot and bound to ${playbook.instanceId}:`, playbook.name, botId);
         } catch (e) {
           log(`FAILED to apply playbook to created bot ${playbook.name} -`, e.message);
@@ -484,8 +504,10 @@ export async function main() {
       }
     }
 
-    if (allSettled) return;
-    if (Date.now() > repatchUntil) return;
+    if (allSettled || Date.now() > repatchUntil) {
+      if (greetingsRewritten) flushGreetingCache();
+      return;
+    }
     await new Promise(r => setTimeout(r, REPATCH_MS));
   }
 }

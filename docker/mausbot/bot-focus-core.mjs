@@ -77,6 +77,19 @@ export function parsePlaybook(md) {
   if (!soul) throw new Error('playbook bot.md: no instructions block (soul)');
 
   const avatar = /avatar:\s*(\S+)/.exec(md)?.[1] || null;
+  const title = /^\s+title:\s*(.+)$/m.exec(md)?.[1]?.trim() || '';
+  const description = /^\s+description:\s*(.+)$/m.exec(md)?.[1]?.trim() || '';
+  const tagline = /^tagline:\s*(.+)$/m.exec(md)?.[1]?.trim() || '';
+
+  const outcomes = [];
+  const outIdx = lines.findIndex(l => /^outcomes:\s*$/.test(l));
+  if (outIdx >= 0) {
+    for (let i = outIdx + 1; i < lines.length; i++) {
+      const m = /^\s+-\s*(.+?)\s*$/.exec(lines[i]);
+      if (!m) break;
+      outcomes.push(m[1]);
+    }
+  }
 
   const skills = [];
   const skIdx = lines.findIndex(l => /^\s*skills:\s*$/.test(l));
@@ -87,7 +100,24 @@ export function parsePlaybook(md) {
       skills.push(m[1]);
     }
   }
-  return { name, soul, avatar, skills };
+  return { name, title, description, tagline, outcomes, soul, avatar, skills };
+}
+
+/**
+ * Build a domain-specific opening greeting from the parsed playbook metadata.
+ * Pure.
+ */
+export function buildDomainGreeting(playbook) {
+  const role = playbook.title || playbook.tagline || 'Haven Web3 Specialist';
+  const summary = playbook.description || playbook.tagline || '';
+  const lines = [`Hi, I'm **${playbook.name}** — your **${role}**.`];
+  if (summary) lines.push('', summary.endsWith('.') ? summary : `${summary}.`);
+  if (Array.isArray(playbook.outcomes) && playbook.outcomes.length > 0) {
+    lines.push('', '**What I handle:**');
+    for (const item of playbook.outcomes) lines.push(`- ${item}`);
+  }
+  lines.push('', 'Tell me what you want to find, verify, or publish.');
+  return lines.join('\n');
 }
 
 function parseSkillMd(md) {
@@ -181,14 +211,21 @@ export function playbookGaps(bot, appliedAvatarUrl, expectedInstanceId = undefin
   const denyOk = Array.isArray(scope?.deny) && scope.deny.includes('mcp:agents:*');
   // A cleared icon is a user edit: only fill an empty one this module never wrote.
   const avatarMissing = !bot?.avatarUrl && !appliedAvatarUrl;
+  // OpenMausBot defaults avatarCrop to "mascot", hiding avatarUrl unless set to "circle"/"square".
+  const avatarCropMissing = Boolean(
+    bot?.avatarUrl &&
+    appliedAvatarUrl &&
+    bot.avatarUrl === appliedAvatarUrl &&
+    (!bot.avatarCrop || bot.avatarCrop === 'mascot'),
+  );
   if (expectedInstanceId === undefined) {
-    return { soulMissing: !soulOk, denyMissing: !denyOk, avatarMissing };
+    return { soulMissing: !soulOk, denyMissing: !denyOk, avatarMissing, avatarCropMissing };
   }
   const currentInstance = bot?.modelSelection?.instanceId ?? bot?.profile?.modelSelection?.instanceId;
   // Only rebind if unset or still bound to the legacy monolithic `deepseek` engine
   // (preserve user switches to `claude`, `codex`, `openrouter`, etc.).
   const instanceNeedsBind = !currentInstance || currentInstance === 'deepseek';
-  return { soulMissing: !soulOk, denyMissing: !denyOk, avatarMissing, instanceNeedsBind };
+  return { soulMissing: !soulOk, denyMissing: !denyOk, avatarMissing, avatarCropMissing, instanceNeedsBind };
 }
 
 async function apiJson(path, init = {}) {
@@ -234,13 +271,53 @@ async function applyPlaybook(botId, playbook, avatarUrl, defaultModel) {
     toolScope: { deny: HAVEN_AGENT_TOOL_DENY },
     modelSelection,
   };
-  if (avatarUrl) body.avatarUrl = avatarUrl;
+  if (playbook.title) body.title = playbook.title;
+  if (playbook.description) body.description = playbook.description;
+  if (avatarUrl) {
+    body.avatarUrl = avatarUrl;
+    body.avatarCrop = 'circle';
+  }
   await apiJson(`/api/bots/${encodeURIComponent(botId)}`, { method: 'PATCH', body: JSON.stringify(body) });
   for (const skill of playbook.skills) {
     await apiJson(`/api/bots/${encodeURIComponent(botId)}/skill-template`, {
       method: 'POST',
       body: JSON.stringify(skill),
     });
+  }
+}
+
+/**
+ * Replace OpenMausBot's generic default greeting ("Hi, I'm <Name>. What would
+ * you like me to do?") with a domain-specific intro in messages.db when the
+ * thread still has only that untouched greeting. Best-effort; never throws.
+ */
+async function rewriteDefaultGreeting(threadId, playbook) {
+  if (!threadId) return;
+  const dbPath = join(DATA_DIR, 'messages.db');
+  if (!existsSync(dbPath)) return;
+  try {
+    const { DatabaseSync } = await import('node:sqlite');
+    const db = new DatabaseSync(dbPath);
+    try {
+      const rows = db.prepare('SELECT id, role, kind, text, json FROM messages WHERE thread_id = ?').all(threadId);
+      if (rows.length !== 1) return;
+      const row = rows[0];
+      if (row.role !== 'bot' || row.kind !== 'text') return;
+      const genericRe = /^Hi(?:\s+[^,]+)?,\s+I'm\s+.+\.\s+What would you like me to do\?$/;
+      if (!genericRe.test(String(row.text || '').trim())) return;
+      const greeting = buildDomainGreeting(playbook);
+      let parsed = {};
+      try { parsed = JSON.parse(row.json); } catch { /* ignore */ }
+      delete parsed.setupOffer;
+      delete parsed.setupChoices;
+      parsed.text = greeting;
+      db.prepare('UPDATE messages SET text = ?, json = ?, search_text = ? WHERE thread_id = ? AND id = ?')
+        .run(greeting, JSON.stringify(parsed), greeting, threadId, row.id);
+    } finally {
+      db.close();
+    }
+  } catch (e) {
+    log(`could not customize default greeting for ${playbook.name} (${e.message}); continuing`);
   }
 }
 
@@ -308,6 +385,10 @@ export async function main() {
             method: 'POST',
             body: JSON.stringify({
               name: playbook.name,
+              title: playbook.title || undefined,
+              description: playbook.description || undefined,
+              soul: playbook.soul,
+              toolScope: { deny: HAVEN_AGENT_TOOL_DENY },
               modelSelection: { instanceId: playbook.instanceId, model: defaultModel },
             }),
           });
@@ -329,6 +410,7 @@ export async function main() {
             appliedAvatars.set(playbook.domainId, url);
             writeAppliedAvatar(playbook.domainId, url);
           }
+          await rewriteDefaultGreeting(created?.bot?.threadId, playbook);
           log(`created domain bot and bound to ${playbook.instanceId}:`, playbook.name, botId);
         } catch (e) {
           log(`FAILED to apply playbook to created bot ${playbook.name} -`, e.message);
@@ -373,7 +455,7 @@ export async function main() {
               if (url) {
                 await apiJson(`/api/bots/${encodeURIComponent(existing.id)}`, {
                   method: 'PATCH',
-                  body: JSON.stringify({ avatarUrl: url }),
+                  body: JSON.stringify({ avatarUrl: url, avatarCrop: 'circle' }),
                 });
                 appliedAvatars.set(playbook.domainId, url);
                 writeAppliedAvatar(playbook.domainId, url);
@@ -381,6 +463,18 @@ export async function main() {
               }
             } catch (e) {
               log('FAILED to link avatar to', existing?.name || existing?.id, '-', e.message);
+              allSettled = false;
+            }
+          } else if (gaps.avatarCropMissing) {
+            allSettled = false;
+            try {
+              await apiJson(`/api/bots/${encodeURIComponent(existing.id)}`, {
+                method: 'PATCH',
+                body: JSON.stringify({ avatarCrop: 'circle' }),
+              });
+              log('enabled image avatar crop for bot', existing.name || existing.id);
+            } catch (e) {
+              log('FAILED to set avatarCrop for', existing?.name || existing?.id, '-', e.message);
               allSettled = false;
             }
           } else if (!gaps.instanceNeedsBind) {

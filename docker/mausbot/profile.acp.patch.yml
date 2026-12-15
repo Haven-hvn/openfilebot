@@ -163,9 +163,9 @@
       (() => {
         const d = (process.env.HAVEN_DOMAIN || '').trim();
         if (!d) return undefined;
-        const fs = require('node:fs');
+        const fs = process.getBuiltinModule?.('node:fs');
         const p = `/opt/playbooks/${d}/domain.md`;
-        return fs.existsSync(p) ? p : undefined;
+        return !fs || fs.existsSync(p) ? p : undefined;
       })()
 
 # ── Acquisition (in-container services: Prowlarr + qBittorrent) ────────

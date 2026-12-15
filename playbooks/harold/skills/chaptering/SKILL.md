@@ -16,6 +16,8 @@ The image ships `ffmpeg` and `python3-mutagen`. Pipeline:
 
 - Mutagen CHAP `element_id`s must start at **1**, not 0; ranges are
   contiguous and must cover the whole track/album duration.
+- Pass `sub_frames` to `mutagen.id3.CHAP(...)` as a **list** of frame objects
+  (e.g. `sub_frames=[TIT2(encoding=3, text=title)]`), never a dict.
 - Embed front-cover artwork so players that ignore chapters still show art.
 - Verify the result: re-read tags with mutagen and confirm every chapter
   title/time survived, then hand the MP3 to `skills/release-gating`.

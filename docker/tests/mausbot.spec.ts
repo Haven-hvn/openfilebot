@@ -264,7 +264,7 @@ describe('bot-focus avatar backfill', () => {
 
   it('leaves a complete bot alone', () => {
     expect(playbookGaps(focused, null)).toEqual({
-      soulMissing: false, denyMissing: false, avatarMissing: false,
+      soulMissing: false, denyMissing: false, avatarMissing: false, avatarCropMissing: false,
     })
   })
 
@@ -280,9 +280,15 @@ describe('bot-focus avatar backfill', () => {
       .avatarMissing).toBe(false)
   })
 
+  it('flags avatarCropMissing when a linked avatar still has unset or mascot crop', () => {
+    expect(playbookGaps(focused, '/api/attachments/a.webp').avatarCropMissing).toBe(true)
+    expect(playbookGaps({ ...focused, avatarCrop: 'mascot' }, '/api/attachments/a.webp').avatarCropMissing).toBe(true)
+    expect(playbookGaps({ ...focused, avatarCrop: 'circle' }, '/api/attachments/a.webp').avatarCropMissing).toBe(false)
+  })
+
   it('still reports soul and deny gaps on an unfocused bot', () => {
     expect(playbookGaps({ name: 'Harold' }, null)).toEqual({
-      soulMissing: true, denyMissing: true, avatarMissing: true,
+      soulMissing: true, denyMissing: true, avatarMissing: true, avatarCropMissing: false,
     })
   })
 })

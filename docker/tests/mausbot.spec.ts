@@ -9,11 +9,18 @@ import {
 } from '../mausbot/acp-stdout-guard.mjs'
 import {
   HAVEN_AGENT_TOOL_DENY,
+  buildChiefOfStaffIntro,
+  buildChiefOfStaffSoul,
   loadFleetPlaybooks,
   loadPlaybook,
   parsePlaybook,
   playbookGaps,
 } from '../mausbot/bot-focus-core.mjs'
+import {
+  buildIndexerPayload,
+  ensureIndexers,
+  validateManifest,
+} from '../setup-indexers.mjs'
 import {
   buildInitialOpenMausBotConfig,
   formatModelEnv,
@@ -415,5 +422,121 @@ describe('multi-domain specialist playbooks', () => {
       modelSelection: { instanceId: 'claude', model: 'claude-sonnet' },
     }
     expect(playbookGaps(userClaudeBot, null, 'dsh-music').instanceNeedsBind).toBe(false)
+  })
+})
+
+describe('chief of staff fleet awareness & onboarding skill', () => {
+  it('builds a fleet-aware soul listing all specialists, routine proposals, and indexer onboarding', () => {
+    const playbooks = loadFleetPlaybooks()
+    const ids = new Map([['music', 'bot-harold-1']])
+    const soul = buildChiefOfStaffSoul(playbooks, ids)
+    expect(soul).toContain('Harold')
+    expect(soul).toContain('bot-harold-1')
+    expect(soul).toContain('Criterion')
+    expect(soul).toContain('Showrunner')
+    expect(soul).toContain('daily playlist')
+    expect(soul).toContain('indexer-onboarding')
+  })
+
+  it('builds a fleet intro card offering daily playlist routine and indexer onboarding', () => {
+    const playbooks = loadFleetPlaybooks()
+    const intro = buildChiefOfStaffIntro(playbooks)
+    expect(intro.title).toContain('OpenFileBot')
+    expect(intro.title).toContain('Chief of Staff')
+    expect(intro.subtitle).toContain('Harold (music)')
+    expect(intro.options).toContain('Set up a daily playlist routine for Harold')
+    expect(intro.options).toContain('Connect a private tracker / indexer')
+  })
+
+  it('ships the neutral system indexer-onboarding SKILL.md with valid frontmatter', () => {
+    const skillPath = new URL('../../playbooks/system/onboarding/SKILL.md', import.meta.url)
+    expect(existsSync(skillPath)).toBe(true)
+    const content = readFileSync(skillPath, 'utf8')
+    expect(content).toMatch(/^---\r?\nname: indexer-onboarding\r?\n/)
+    expect(content).toContain('/data/keys/indexers.json')
+  })
+})
+
+describe('setup-indexers v2 declarative manifest', () => {
+  it('rejects manifests with inline secret fields', () => {
+    expect(() => validateManifest({
+      version: 1,
+      indexers: [{ name: 'Private', definition: 'priv', apikey: 'secret123' }],
+    })).toThrow(/forbidden inline secret/i)
+  })
+
+  it('accepts valid secret-free manifests and defaults keyed priority to 15', () => {
+    const m = validateManifest({
+      version: 1,
+      indexers: [{ name: 'MyTracker', definition: 'mytracker', domains: ['music'], keyFile: '/data/keys/mytracker.key' }],
+    })
+    expect(m.indexers[0]).toMatchObject({
+      name: 'MyTracker',
+      definition: 'mytracker',
+      priority: 15,
+      enable: true,
+      keyFile: '/data/keys/mytracker.key',
+    })
+  })
+
+  it('injects secrets from keyFile into matching Prowlarr schema fields without mutating schema', () => {
+    const schema = {
+      definitionName: 'mytracker',
+      fields: [{ name: 'apiKey', value: '' }, { name: 'baseUrl', value: 'https://example.test' }],
+      presets: [],
+    }
+    const payload = buildIndexerPayload(
+      schema,
+      { name: 'MyTracker', definition: 'mytracker', priority: 15, enable: true },
+      { apikey: 'super-secret-val' },
+    )
+    expect(payload.fields[0].value).toBe('super-secret-val')
+    expect(schema.fields[0].value).toBe('')
+    expect(payload.priority).toBe(15)
+  })
+
+  it('idempotently ensures public and manifest indexers against a mocked Prowlarr API', async () => {
+    const added: Array<{ name: string; definitionName: string; priority: number }> = []
+    const api = async (method: string, path: string, body?: any) => {
+      if (method === 'GET' && path === '/indexer/schema') {
+        return {
+          status: 200,
+          json: [
+            { definitionName: 'yts', fields: [] },
+            { definitionName: 'mytracker', fields: [{ name: 'apikey', value: '' }] },
+          ],
+        }
+      }
+      if (method === 'GET' && path === '/indexer') {
+        return { status: 200, json: [...added] }
+      }
+      if (method === 'POST' && path === '/indexer') {
+        added.push(body)
+        return { status: 201, json: { id: added.length, ...body } }
+      }
+      return { status: 404, json: null, text: 'not found' }
+    }
+    const manifest = validateManifest({
+      version: 1,
+      indexers: [{ name: 'MyTracker', definition: 'mytracker', keyFile: '/data/keys/mytracker.key' }],
+    })
+    const first = await ensureIndexers({
+      api,
+      manifest,
+      readKey: () => ({ apikey: 'test-key' }),
+      log: () => {},
+    })
+    expect(first.added).toContain('yts')
+    expect(first.added).toContain('MyTracker')
+
+    const second = await ensureIndexers({
+      api,
+      manifest,
+      readKey: () => ({ apikey: 'test-key' }),
+      log: () => {},
+    })
+    expect(second.added).toEqual([])
+    expect(second.skipped).toContain('yts')
+    expect(second.skipped).toContain('MyTracker')
   })
 })

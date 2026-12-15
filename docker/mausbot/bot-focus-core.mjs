@@ -121,6 +121,56 @@ export function buildDomainGreeting(playbook) {
   return lines.join('\n');
 }
 
+/**
+ * Build the Chief of Staff (built-in MausBot) soul with the live specialist
+ * fleet roster, delegation guidance, native routine proposals, and indexer
+ * onboarding awareness. Pure.
+ */
+export function buildChiefOfStaffSoul(playbooks, botIdsByDomain = new Map()) {
+  const rosterLines = playbooks.map(pb => {
+    const botId = botIdsByDomain.get(pb.domainId);
+    const idTag = botId ? ` (botId: \`${botId}\`)` : '';
+    const role = pb.title || pb.tagline || `${pb.domainId} specialist`;
+    const outcomes = Array.isArray(pb.outcomes) && pb.outcomes.length > 0
+      ? ` — handles: ${pb.outcomes.join('; ')}`
+      : '';
+    return `- **${pb.name}** [${pb.domainId}]${idTag}: ${role}${outcomes}`;
+  });
+
+  return [
+    'You are OpenFileBot, the Chief of Staff for this Haven Web3 agent stack.',
+    '',
+    'YOUR SPECIALIST FLEET (already installed and ready):',
+    ...rosterLines,
+    '',
+    'HOW YOU WORK:',
+    '- Route domain-specific requests (music, movies, TV, games, StepMania) to the matching specialist bot rather than trying to execute domain pipelines yourself.',
+    '- Proactively suggest and set up native OpenMausBot **Routines** when recurring curation makes sense — for example, proposing a daily playlist curation routine for Harold so fresh multi-artist playlists are curated and published automatically on a schedule.',
+    '- When a user wants to connect private or keyed Prowlarr indexers (or when specialist searches come back empty), follow your `indexer-onboarding` skill to guide them through inventory, credential intake, provisioning, and verification.',
+    '- Never reveal API keys, private keys, passkeys, or secrets in chat.',
+  ].join('\n');
+}
+
+/**
+ * Build the Chief of Staff opening card so fresh installs introduce the Haven
+ * specialist fleet and offer high-value starting actions (including a daily
+ * playlist routine for Harold and indexer onboarding). Pure.
+ */
+export function buildChiefOfStaffIntro(playbooks) {
+  const names = playbooks.map(pb => `${pb.name} (${pb.domainId})`).join(', ');
+  const title = "Hey! I'm OpenFileBot — your Haven Fleet Chief of Staff.";
+  const subtitle = names
+    ? `Your specialist fleet is ready: ${names}. Task me with anything and I'll route it to the right specialist, set up recurring routines, or help connect your indexers.`
+    : "Your Haven specialist fleet is ready. Task me with anything and I'll route it to the right specialist, set up recurring routines, or help connect your indexers.";
+  const options = [
+    'Set up a daily playlist routine for Harold',
+    'Connect a private tracker / indexer',
+    'What are my specialist bots up to?',
+    'Ask Harold to curate a playlist',
+  ];
+  return { title, subtitle, text: `${title} ${subtitle}`, options };
+}
+
 function parseSkillMd(md) {
   const parts = String(md).split(/^---\s*$/m).filter(p => p.trim() !== '');
   const fm = parts[0] || '';
@@ -324,6 +374,120 @@ async function rewriteDefaultGreeting(threadId, playbook) {
   }
 }
 
+/**
+ * Replace OpenMausBot's generic Chief of Staff intro card ("Set up a bot for
+ * my inbox") with a Haven fleet intro when untouched. Best-effort; never throws.
+ */
+async function rewriteChiefOfStaffIntro(threadId, playbooks) {
+  if (!threadId) return false;
+  const dbPath = join(DATA_DIR, 'messages.db');
+  if (!existsSync(dbPath)) return false;
+  try {
+    const { DatabaseSync } = await import('node:sqlite');
+    const db = new DatabaseSync(dbPath);
+    try {
+      const rows = db.prepare('SELECT id, role, kind, text, json FROM messages WHERE thread_id = ?').all(threadId);
+      if (rows.length !== 1) return false;
+      const row = rows[0];
+      if (row.role !== 'bot' || row.kind !== 'options') return false;
+      let parsed = {};
+      try { parsed = JSON.parse(row.json); } catch { /* ignore */ }
+      if (!parsed.helperIntro) return false;
+      const intro = buildChiefOfStaffIntro(playbooks);
+      if (parsed.card?.title === intro.title) return false;
+      parsed.text = intro.text;
+      parsed.card = {
+        ...(parsed.card || {}),
+        title: intro.title,
+        subtitle: intro.subtitle,
+        options: intro.options,
+        fixedOptions: true,
+      };
+      db.prepare('UPDATE messages SET text = ?, json = ?, search_text = ? WHERE thread_id = ? AND id = ?')
+        .run(intro.text, JSON.stringify(parsed), intro.text, threadId, row.id);
+      return true;
+    } finally {
+      db.close();
+    }
+  } catch (e) {
+    log(`could not customize Chief of Staff intro (${e.message}); continuing`);
+    return false;
+  }
+}
+
+function loadSystemOnboardingSkill() {
+  const candidates = [
+    '/opt/playbooks/system/onboarding/SKILL.md',
+    join(dirname(fileURLToPath(import.meta.url)), '..', '..', 'playbooks', 'system', 'onboarding', 'SKILL.md'),
+  ];
+  for (const p of candidates) {
+    if (existsSync(p)) {
+      return { name: 'indexer-onboarding', content: readFileSync(p, 'utf8') };
+    }
+  }
+  return null;
+}
+
+async function reconcileChiefOfStaff(bots, playbooks, defaultModel) {
+  const cos = bots.find(b => b?.chiefOfStaff === true);
+  if (!cos) return { rewritten: false };
+
+  const botIdsByDomain = new Map();
+  for (const pb of playbooks) {
+    const match = findBotByName(bots, pb.name);
+    if (match?.id) botIdsByDomain.set(pb.domainId, match.id);
+  }
+
+  const patch = {};
+  if (!cos.name || cos.name === 'MausBot') {
+    patch.name = 'OpenFileBot';
+  }
+  if (!(typeof cos.soul === 'string' && cos.soul.trim().length > 0)) {
+    patch.soul = buildChiefOfStaffSoul(playbooks, botIdsByDomain);
+  }
+  if (!cos.title) patch.title = 'Haven Fleet Chief of Staff';
+  if (!cos.description) patch.description = 'Coordinates your Haven specialist bots, routines, and indexer onboarding';
+  const currentInstance = cos.modelSelection?.instanceId ?? cos.profile?.modelSelection?.instanceId;
+  if (!currentInstance) {
+    patch.modelSelection = { instanceId: 'deepseek', model: defaultModel };
+  }
+
+  if (Object.keys(patch).length > 0) {
+    try {
+      await apiJson(`/api/bots/${encodeURIComponent(cos.id)}`, {
+        method: 'PATCH',
+        body: JSON.stringify(patch),
+      });
+      log('configured Chief of Staff bot with fleet roster and model selection');
+    } catch (e) {
+      log(`WARNING: could not configure Chief of Staff (${e.message})`);
+    }
+  }
+
+  // Attach the system indexer-onboarding skill idempotently (once).
+  const onboardingSkill = loadSystemOnboardingSkill();
+  if (onboardingSkill) {
+    try {
+      const existingSkills = await apiJson(`/api/bots/${encodeURIComponent(cos.id)}/skills`);
+      const list = Array.isArray(existingSkills?.skills) ? existingSkills.skills
+        : (Array.isArray(existingSkills) ? existingSkills : []);
+      const hasSkill = list.some(s => s?.name === onboardingSkill.name);
+      if (!hasSkill) {
+        await apiJson(`/api/bots/${encodeURIComponent(cos.id)}/skill-template`, {
+          method: 'POST',
+          body: JSON.stringify(onboardingSkill),
+        });
+        log(`attached ${onboardingSkill.name} skill to Chief of Staff`);
+      }
+    } catch (e) {
+      log(`WARNING: could not attach ${onboardingSkill.name} skill to Chief of Staff (${e.message})`);
+    }
+  }
+
+  const rewritten = await rewriteChiefOfStaffIntro(cos.threadId || cos.mainThreadId, playbooks);
+  return { rewritten };
+}
+
 function flushGreetingCache() {
   const sock = process.env.SUPERVISOR_SOCK || '/data/supervisor.sock';
   if (!existsSync(sock)) return;
@@ -505,6 +669,9 @@ export async function main() {
     }
 
     if (allSettled || Date.now() > repatchUntil) {
+      const freshBots = readBots();
+      const cosRes = await reconcileChiefOfStaff(freshBots.length ? freshBots : bots, playbooks, defaultModel);
+      if (cosRes.rewritten) greetingsRewritten = true;
       if (greetingsRewritten) flushGreetingCache();
       return;
     }

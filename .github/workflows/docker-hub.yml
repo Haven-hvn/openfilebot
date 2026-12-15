@@ -9,6 +9,10 @@ on:
 permissions:
   contents: read
 
+concurrency:
+  group: docker-hub-${{ github.ref }}
+  cancel-in-progress: true
+
 # NOTE: only actions/checkout is used — third-party marketplace actions
 # (docker/*) do not resolve under this org's Actions policy, so the build
 # uses the Docker CLI preinstalled on ubuntu-latest runners.

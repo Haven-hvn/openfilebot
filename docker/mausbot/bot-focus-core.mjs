@@ -387,9 +387,9 @@ async function rewriteChiefOfStaffIntro(threadId, playbooks) {
     const db = new DatabaseSync(dbPath);
     try {
       const rows = db.prepare('SELECT id, role, kind, text, json FROM messages WHERE thread_id = ?').all(threadId);
-      if (rows.length !== 1) return false;
-      const row = rows[0];
-      if (row.role !== 'bot' || row.kind !== 'options') return false;
+      if (rows.length === 0 || rows.some(r => r.role === 'user')) return false;
+      const row = rows.find(r => r.role === 'bot' && r.kind === 'options');
+      if (!row) return false;
       let parsed = {};
       try { parsed = JSON.parse(row.json); } catch { /* ignore */ }
       if (!parsed.helperIntro) return false;
@@ -425,7 +425,7 @@ function loadSystemOnboardingSkill() {
       const content = readFileSync(p, 'utf8');
       const desc = /^description:\s*(.+)$/m.exec(content)?.[1]?.trim()
         || 'Conversational onboarding for connecting private or keyed Prowlarr indexers.';
-      return { name: 'indexer-onboarding', description: desc, content };
+      return { name: 'indexer-onboarding', description: desc, source: content };
     }
   }
   return null;

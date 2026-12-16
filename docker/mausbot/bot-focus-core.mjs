@@ -395,6 +395,7 @@ async function rewriteChiefOfStaffIntro(threadId, playbooks) {
       if (!parsed.helperIntro) return false;
       const intro = buildChiefOfStaffIntro(playbooks);
       if (parsed.card?.title === intro.title) return false;
+      delete parsed.helperIntro;
       parsed.text = intro.text;
       parsed.card = {
         ...(parsed.card || {}),
@@ -425,7 +426,14 @@ function loadSystemOnboardingSkill() {
       const content = readFileSync(p, 'utf8');
       const desc = /^description:\s*(.+)$/m.exec(content)?.[1]?.trim()
         || 'Conversational onboarding for connecting private or keyed Prowlarr indexers.';
-      return { name: 'indexer-onboarding', description: desc, source: content };
+      return {
+        name: 'indexer-onboarding',
+        description: desc,
+        source: 'haven-system-playbook',
+        text: content,
+        enabled: true,
+        warnings: [],
+      };
     }
   }
   return null;

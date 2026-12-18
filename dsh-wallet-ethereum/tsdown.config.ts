@@ -14,5 +14,5 @@ export default defineConfig({
   fixedExtension: false,
   dts: true,
   clean: true,
-  external: ['@open-wallet-standard/core'],
+  external: ['@open-wallet-standard/core', /^@deepseek-ai\/dsh-/],
 })

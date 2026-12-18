@@ -14,5 +14,5 @@ export default defineConfig({
   fixedExtension: false,
   dts: true,
   clean: true,
-  external: ['@xmtp/node-sdk'],
+  external: ['@xmtp/node-sdk', /^@deepseek-ai\/dsh-/],
 })

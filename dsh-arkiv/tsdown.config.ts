@@ -9,4 +9,7 @@ export default defineConfig({
   fixedExtension: false,
   dts: true,
   clean: true,
+  // Prevent rolldown-plugin-dts from bundling transitive @deepseek-ai/dsh-*
+  // packages (e.g. dsh-typert-protocol, which dsh-llm augments).
+  external: [/^@deepseek-ai\/dsh-/],
 })

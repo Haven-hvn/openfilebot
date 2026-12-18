@@ -10,8 +10,12 @@
         maxAutonomousGoalRounds: 24
         blockedAfterConsecutiveRounds: 3
         waitForBackgroundJobs: true
+        # Optional path to persist /goal pause holds across process restarts.
+        # operatorHoldFile: .dsh/operator-hold.json
         patrol:
           enabled: true
           cron: '15 */6 * * *'
+          timezone: 'UTC'
+          # Override sessionId/title/prompt for non-Herald deployments.
           sessionId: 'herald-patrol'
           title: 'Herald autonomous patrol'

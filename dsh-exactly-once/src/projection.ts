@@ -77,6 +77,27 @@ function outcomeKey(name: string, argsKey: string): string {
 }
 
 /**
+ * Conservative matcher for short, read-only user check-in interjections
+ * (e.g. `"status?"`, `"?"`, `"/status"`, `"/help"`, `"any update?"`).
+ * These ask about progress without introducing new intent, so they must not
+ * clear repeat-check ledger evidence. Messages with non-text blocks or any
+ * other wording return `false` and continue to reset repeat chains.
+ */
+export function isReadOnlyCheckIn(content: readonly { readonly type: string; readonly text?: unknown }[]): boolean {
+  if (content.length === 0) return false
+  let text = ''
+  for (const block of content) {
+    if (block.type !== 'text' || typeof block.text !== 'string') return false
+    text += block.text
+  }
+  const normalized = text.trim().toLowerCase().replace(/\s+/g, ' ')
+  if (normalized.length === 0) return false
+  if (/^\/(?:status|help)$/.test(normalized)) return true
+  if (/^\?+$/.test(normalized)) return true
+  return /^(?:status|progress|update|updates|any update|any updates|still working|still there|are you there|what'?s the status|how'?s it going|check status|eta)[?!.]*$/.test(normalized)
+}
+
+/**
  * The synchronous fold. Unrelated events return the same state reference;
  * every returned state is plain JSON the schema accepts.
  */
@@ -113,6 +134,7 @@ function applyRepeatEvidence(
     }
   }
   if (event.type === 'user/message' && event.data.source.kind === 'user') {
+    if (isReadOnlyCheckIn(event.data.content)) return state
     if (Object.keys(state.last).length === 0) return state
     return { calls: state.calls, last: {} }
   }

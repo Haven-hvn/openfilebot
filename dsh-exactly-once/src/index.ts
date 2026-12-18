@@ -22,11 +22,12 @@ import type {} from '@deepseek-ai/dsh-agent'
 // Type-only: resolves the required ctx.sessionProjections service declaration.
 import type {} from '@deepseek-ai/dsh-session-projection'
 import { ExactlyOnceRuntime } from './guard.ts'
-import { repeatEvidenceDefinition } from './projection.ts'
+import { isReadOnlyCheckIn, repeatEvidenceDefinition } from './projection.ts'
 
 export { ExactlyOnceRuntime } from './guard.ts'
 export type { GuardOptions } from './guard.ts'
 export { canonicalize } from './canonical.ts'
+export { isReadOnlyCheckIn } from './projection.ts'
 export type { CheckCommittedFn, CheckContext, CheckDecision, LastOutcome } from './types.ts'
 
 declare module '@deepseek-ai/cordis' {
@@ -117,7 +118,10 @@ export async function apply(ctx: Context, config: Config): Promise<void> {
   ctx.provide('exactlyOnce', runtime)
   ctx.on('tools/execute', (exec, next) => runtime.wrap(exec, next))
   ctx.on('agent/pre-step', ({ agent, messages }, next) => {
-    if (messages.some(message => message.source.kind === 'user')) runtime.resetAgent(agent)
+    const hasNewUserIntent = messages.some(
+      message => message.source.kind === 'user' && !isReadOnlyCheckIn(message.content),
+    )
+    if (hasNewUserIntent) runtime.resetAgent(agent)
     return next()
   })
 }

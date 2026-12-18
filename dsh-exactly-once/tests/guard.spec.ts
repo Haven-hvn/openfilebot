@@ -7,6 +7,7 @@
  * fabricated session events, since only the agent loop appends those.
  */
 
+import { readFileSync } from 'node:fs'
 import { describe, expect, it, vi } from 'vitest'
 import { Context } from '@deepseek-ai/cordis'
 import { ToolCallId, createToolResultMessage, createUserMessage } from '@deepseek-ai/dsh-llm'
@@ -178,10 +179,36 @@ describe('repeat after ambiguous', () => {
     const failed = await call('w_write', { v: 'a' }, 'one')
     expect(failed.isError).toBe(true)
     expect(textOf(failed)).toContain('boom')
-    expect(textOf(failed)).toContain('exactly-once attempt eo_1')
+    expect(textOf(failed)).toContain('exactly-once attempt eo_one')
     const retried = await call('w_write', { v: 'a' }, 'two')
     expect(retried.isError).toBe(false)
     expect(write.calls).toHaveLength(2)
+  })
+
+  it('derives stable, non-resetting eo_ attempt IDs from callId or timestamp+random fallback', async () => {
+    const failing = async (): Promise<ToolExecutionResult> => ({
+      content: [{ type: 'text', text: 'Error: boom' }],
+      isError: true,
+      error: { message: 'boom' },
+    })
+    const firstRuntime = new ExactlyOnceRuntime({ writes: [/.*/], exempt: [] })
+    const secondRuntime = new ExactlyOnceRuntime({ writes: [/.*/], exempt: [] })
+
+    const r1 = await firstRuntime.wrap(fakeExec({ callId: 'call_alpha' }), failing)
+    const r2 = await secondRuntime.wrap(fakeExec({ callId: 'call_beta' }), failing)
+    expect(textOf(r1)).toContain('exactly-once attempt eo_call_alpha:')
+    expect(textOf(r2)).toContain('exactly-once attempt eo_call_beta:')
+    expect(textOf(r1)).not.toContain('eo_1:')
+    expect(textOf(r2)).not.toContain('eo_1:')
+
+    // Fallback when callId is empty produces distinct timestamp+random IDs.
+    const f1 = await firstRuntime.wrap(fakeExec({ callId: '', rootCallId: 'r1' }), failing)
+    const f2 = await secondRuntime.wrap(fakeExec({ callId: '', rootCallId: 'r2' }), failing)
+    const id1 = textOf(f1).match(/exactly-once attempt (eo_[A-Za-z0-9_-]+):/)?.[1]
+    const id2 = textOf(f2).match(/exactly-once attempt (eo_[A-Za-z0-9_-]+):/)?.[1]
+    expect(id1).toBeDefined()
+    expect(id2).toBeDefined()
+    expect(id1).not.toBe(id2)
   })
 
   it('never stamps classified validation errors', async () => {
@@ -294,12 +321,12 @@ function recordWrite(
   }, { surfaceOp: 'append' })
 }
 
-function appendUserMessage(session: Session, kind: 'user' | 'exactly-once-test'): void {
+function appendUserMessage(session: Session, kind: 'user' | 'exactly-once-test', text = 'hi'): void {
   const source = kind === 'user'
     ? { kind: 'user' as const }
     : { kind: 'exactly-once-test' as const }
   session.append('user/message', createUserMessage({
-    content: [{ type: 'text', text: 'hi' }],
+    content: [{ type: 'text', text }],
     source,
   }), { surfaceOp: 'append' })
 }
@@ -366,11 +393,36 @@ describe('cold session replay', () => {
     const { ctx } = await mount({ writes: ['w_write'] })
     const session = await coldSession(ctx)
     recordWrite(session, 'old', { text: 'Error: boom', isError: true })
-    appendUserMessage(session, 'user')
+    appendUserMessage(session, 'user', 'try again with the upload')
     const hook = vi.fn(() => ({ kind: 'proceed' }) as const)
     ctx.exactlyOnce.registerCheck('w_write', hook)
     await ctx.exactlyOnce.wrap(fakeExec({ callId: 'new', agent: { session } }), vi.fn(freshResult))
     expect(hook).not.toHaveBeenCalled()
+  })
+
+  it('preserves cold evidence across short read-only check-in interjections', async () => {
+    for (const checkIn of ['status?', 'status', '?', '/status', '/help', 'any update?', '  STATUS?  ']) {
+      const { ctx } = await mount({ writes: ['w_write'] })
+      const session = await coldSession(ctx)
+      recordWrite(session, 'old', { text: 'Error: boom', isError: true })
+      appendUserMessage(session, 'user', checkIn)
+      const hook = vi.fn(() => ({ kind: 'proceed' }) as const)
+      ctx.exactlyOnce.registerCheck('w_write', hook)
+      await ctx.exactlyOnce.wrap(fakeExec({ callId: 'new', agent: { session } }), vi.fn(freshResult))
+      expect(hook, `expected check-in "${checkIn}" to preserve ledger evidence`).toHaveBeenCalledTimes(1)
+    }
+  })
+
+  it('classifies read-only check-ins conservatively', () => {
+    expect(GuardPlugin.isReadOnlyCheckIn([{ type: 'text', text: 'status?' }])).toBe(true)
+    expect(GuardPlugin.isReadOnlyCheckIn([{ type: 'text', text: '/status' }])).toBe(true)
+    expect(GuardPlugin.isReadOnlyCheckIn([{ type: 'text', text: '/help' }])).toBe(true)
+    expect(GuardPlugin.isReadOnlyCheckIn([{ type: 'text', text: '?' }])).toBe(true)
+    expect(GuardPlugin.isReadOnlyCheckIn([{ type: 'text', text: 'any update?' }])).toBe(true)
+    expect(GuardPlugin.isReadOnlyCheckIn([{ type: 'text', text: 'retry it now' }])).toBe(false)
+    expect(GuardPlugin.isReadOnlyCheckIn([{ type: 'text', text: 'hi' }])).toBe(false)
+    expect(GuardPlugin.isReadOnlyCheckIn([{ type: 'text', text: '' }])).toBe(false)
+    expect(GuardPlugin.isReadOnlyCheckIn([{ type: 'text', text: 'status?' }, { type: 'image' }])).toBe(false)
   })
 
   it('keeps cold evidence across non-user user/messages', async () => {
@@ -455,6 +507,18 @@ describe('config', () => {
     const resolved = GuardPlugin.resolveConfig({ writes: ['custom_write'] })
     expect(resolved.writes.some(pattern => pattern.test('custom_write'))).toBe(true)
     expect(resolved.writes.some(pattern => pattern.test('synapse_pin'))).toBe(false)
+  })
+
+  it('keeps cordis.patch.yml writes in parity with DEFAULT_WRITES', () => {
+    const patch = readFileSync(new URL('../cordis.patch.yml', import.meta.url), 'utf8')
+    const writesBlock = patch.match(/writes:\s*\r?\n((?:\s+-\s+.+\r?\n?)+)/)?.[1] ?? ''
+    const patchWrites = writesBlock
+      .split(/\r?\n/)
+      .map(line => line.trim())
+      .filter(line => line.startsWith('- '))
+      .map(line => line.slice(2).trim().replace(/^['"]|['"]$/g, ''))
+    expect(patchWrites).toEqual([...GuardPlugin.DEFAULT_WRITES])
+    expect(patchWrites).toContain('download_file')
   })
 
   it('canonicalizes arguments regardless of property order', () => {

@@ -16,6 +16,7 @@
           - synapse_pin
           - synapse_fund
           - '*_submit'
+          - download_file
           - arkiv_create_entity
           - arkiv_create_entities
           - arkiv_update_entity

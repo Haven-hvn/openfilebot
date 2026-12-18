@@ -85,6 +85,25 @@ export const SWEEP_BACKOFF_MAX_MS = 30 * 60_000
 export const MAX_DEDUP_SIZE = 5_000
 /** Default busy acknowledgment; `busyAck: ''` disables it. */
 export const DEFAULT_BUSY_ACK = "Still working on the previous request — I'll get to this next."
+/** Context-specific busy ack variants used when `busyAck` is not explicitly overridden. */
+export type BusyAckKind = 'idle-delay' | 'queue' | 'steer' | 'coalesce' | 'drop'
+export const DEFAULT_BUSY_ACKS: Record<Exclude<BusyAckKind, 'idle-delay'>, string> = {
+  queue: 'Got this — queued behind your current request.',
+  steer: 'Got this — folding it into the current step.',
+  coalesce: 'Got this — batching new messages for the next reply.',
+  drop: "I'm busy with a request right now and skipped this message — please resend once I reply.",
+}
+/** Format a context-accurate busy ack message (respecting explicit custom `busyAck` or `''`). */
+export function formatBusyAck(kind: BusyAckKind, elapsedMs: number, override?: string): string {
+  if (override !== undefined) return override
+  if (kind === 'idle-delay') {
+    const minutes = Math.max(1, Math.round(elapsedMs / 60_000))
+    return `Still on this — working through it now (~${minutes}m elapsed).`
+  }
+  return DEFAULT_BUSY_ACKS[kind]
+}
+/** Default slash commands handled zero-token without an LLM turn. */
+export const DEFAULT_SLASH_COMMANDS: readonly string[] = ['goal', 'compact', 'status', 'help']
 /**
  * How long a turn may run before the timed busy ack fires. The admit-time
  * ack only covers inbounds that arrive mid-turn; a turn that STARTS from an
@@ -226,7 +245,7 @@ export interface Config {
    * Defaults to {@link DEFAULT_TURN_ERROR_MESSAGE}; empty string stays silent.
    */
   turnErrorMessage?: string
-  /** Slash commands dispatched zero-token via ctx.get('commands') in admit(). Default ['goal','compact']. */
+  /** Slash commands dispatched zero-token via ctx.get('commands') (or built-ins /status, /help) in admit(). Default ['goal','compact','status','help']. */
   slashCommands?: string[]
   /** 'terminal' (default) suppresses intermediate goal rounds; 'all' sends every turn. */
   goalReplyMode?: 'terminal' | 'all'
@@ -253,14 +272,14 @@ export const Config: z<Config> = z.object({
   convosInviteUrl: z.string(),
   outboxPath: z.string(),
   replyMode: z.union(['turn', 'message']).default('turn'),
-  busyAck: z.string().default(DEFAULT_BUSY_ACK),
+  busyAck: z.string(),
   busyInbound: z.union(['queue', 'steer', 'drop', 'coalesce']).default('queue'),
   busyAckDelayMs: z.number().step(1).min(0).default(DEFAULT_BUSY_ACK_DELAY_MS),
   busyAckRepeatMs: z.number().step(1).min(0).default(DEFAULT_BUSY_ACK_REPEAT_MS),
   turnStallMs: z.number().step(1).min(0).default(DEFAULT_TURN_STALL_MS),
   stallMessage: z.string().default(DEFAULT_STALL_MESSAGE),
-  turnErrorMessage: z.string().default(DEFAULT_TURN_ERROR_MESSAGE),
-  slashCommands: z.array(z.string()).default(['goal', 'compact']),
+  turnErrorMessage: z.string(),
+  slashCommands: z.array(z.string()).default([...DEFAULT_SLASH_COMMANDS]),
   goalReplyMode: z.union(['terminal', 'all']).default('terminal'),
 })
 
@@ -294,6 +313,30 @@ export function turnErrorDetail(event: SessionEvent): string | undefined {
   if (message !== '') return message
   if (code !== '') return code
   return 'unknown error'
+}
+
+/**
+ * Map a diagnostic `turnErrorDetail` string to a concise, recoverable
+ * plain-text reply for the user. Raw traces stay in logs. Respects an
+ * explicit `turnErrorMessage` override (including `''` to stay silent).
+ */
+export function formatTurnErrorMessage(errorDetail: string | undefined, override?: string): string {
+  if (override !== undefined) return override
+  if (errorDetail !== undefined && errorDetail !== '') {
+    if (/rate.?limit|429|RESOURCE_EXHAUSTED|too many requests/i.test(errorDetail)) {
+      return 'I hit a rate limit working on that request — please wait a moment and try again.'
+    }
+    if (/TREASURY_DENIED|insufficient funds|DEPLETED/i.test(errorDetail)) {
+      return 'I paused because the treasury is out of funds for this request — top up the wallet balance and try again (or send /status to check).'
+    }
+    if (/401|403|unauthorized|forbidden|API.?KEY|AUTH|credential/i.test(errorDetail)) {
+      return 'I hit an authentication or configuration error — please ask the operator to check credentials and try again.'
+    }
+    if (/timeout|timed out|ETIMEDOUT/i.test(errorDetail)) {
+      return 'That request timed out before finishing — please try resending it.'
+    }
+  }
+  return DEFAULT_TURN_ERROR_MESSAGE
 }
 
 /**
@@ -964,7 +1007,7 @@ class XmtpChannelRuntime {
     const tracker: TurnTracker = { startedAt: now, lastProgressAt: now, stalled: false }
     this.turnTrackers.set(conversationId, tracker)
     const delayMs = this.config.busyAckDelayMs ?? DEFAULT_BUSY_ACK_DELAY_MS
-    if ((this.config.busyAck ?? DEFAULT_BUSY_ACK) !== '') {
+    if (this.config.busyAck !== '') {
       tracker.ackTimer = this.scheduleTimer(() => this.onAckTimer(conversationId), delayMs)
     }
     this.scheduleStallTimer(conversationId, tracker)
@@ -1022,7 +1065,9 @@ class XmtpChannelRuntime {
     if (this.liveAgent(conversationId)?.status === 'running' && this.hasUnansweredInbound(conversationId)) {
       const repeatMs = this.config.busyAckRepeatMs ?? DEFAULT_BUSY_ACK_REPEAT_MS
       const lastAck = this.lastAckAt.get(conversationId)
-      if (lastAck === undefined || Date.now() - lastAck >= repeatMs) this.sendAck(conversationId)
+      if (lastAck === undefined || Date.now() - lastAck >= repeatMs) {
+        this.sendAck(conversationId, 'idle-delay', Date.now() - tracker.startedAt)
+      }
       if (repeatMs > 0) {
         tracker.ackTimer = this.scheduleTimer(() => this.onAckTimer(conversationId), repeatMs)
       }
@@ -1282,7 +1327,7 @@ class XmtpChannelRuntime {
     const errorDetail = turnErrorDetail(event)
     if (errorDetail !== undefined) {
       console.log(`[xmtp] turn error ${conversationId.slice(0, 8)} turn=${turn}: ${errorDetail}`)
-      const errorNotice = this.config.turnErrorMessage ?? DEFAULT_TURN_ERROR_MESSAGE
+      const errorNotice = formatTurnErrorMessage(errorDetail, this.config.turnErrorMessage)
       if (!replied && errorNotice !== '') {
         await this.sendOutput(conversationId, turn, errorNotice, [], true)
         return
@@ -1432,46 +1477,66 @@ class XmtpChannelRuntime {
     const prev = this.admissions.get(conversationId) ?? Promise.resolve()
     const cur = prev.then(async () => {
       if (this.stopped) return
-      const content = await this.resolveAttachmentContent(message)
+      const resolved = await this.resolveAttachmentContent(message)
+      if (resolved.errorNotice !== undefined) {
+        await this.sendDirectReply(conversationId, message.id, resolved.errorNotice)
+        console.log('[xmtp] attachment error reply', conversationId.slice(0, 8), message.id.slice(0, 8))
+        return
+      }
+      const content = resolved.content
       if (content.length === 0) return
       await this.agentFor(conversationId)
       const agent = this.liveAgent(conversationId)
       if (agent === undefined || this.stopped) return
-      // Zero-token slash commands: dispatch via commands service before any LLM queueing (works mid-turn).
+      // Zero-token slash commands: dispatch via commands service, built-ins (/status, /help),
+      // or unknown-command hint before any LLM queueing (works mid-turn).
       const textOnly = content.length === 1 && content[0]?.type === 'text' ? content[0].text : undefined
       if (textOnly !== undefined) {
         const slash = parseSlashCommand(textOnly)
-        const allowed = (this.config.slashCommands ?? ['goal', 'compact']).map(s => s.toLowerCase())
-        if (slash !== undefined && allowed.includes(slash.name)) {
-          const commands = (this.ctx as unknown as { get?: (n: string) => unknown }).get?.('commands') as
-            | { execute: (a: unknown, line: string, atts: readonly unknown[], signal: AbortSignal) => Promise<{ result: { text?: string } } | undefined> }
-            | undefined
-          if (commands !== undefined && typeof commands.execute === 'function') {
-            const execution = await commands.execute(agent, slash.line, [], new AbortController().signal)
-            if (execution !== undefined) {
-              const reply = execution.result?.text
-              if (typeof reply === 'string' && reply !== '') {
-                await this.enqueueSend(conversationId, async () => {
-                  const conv = await this.conversation(conversationId)
-                  if (conv === undefined) return
-                  const sent = await conv.sendText(toPlainText(reply))
-                  this.outbox.set(XmtpChannelRuntime.outboxKey(conversationId, message.id), XmtpChannelRuntime.sentId(sent))
-                  this.pruneOutbox()
-                  this.emitOutbound(conversationId, 'reply', undefined, message.id)
-                })
-              } else {
-                const key = XmtpChannelRuntime.outboxKey(conversationId, message.id)
-                if (!this.outbox.has(key)) this.outbox.set(key, OUTBOX_ACCEPTED)
+        if (slash !== undefined) {
+          const allowed = (this.config.slashCommands ?? DEFAULT_SLASH_COMMANDS).map(s => s.toLowerCase())
+          if (allowed.includes(slash.name)) {
+            const commands = (this.ctx as unknown as { get?: (n: string) => unknown }).get?.('commands') as
+              | { execute: (a: unknown, line: string, atts: readonly unknown[], signal: AbortSignal) => Promise<{ result: { text?: string } } | undefined> }
+              | undefined
+            if (commands !== undefined && typeof commands.execute === 'function') {
+              const execution = await commands.execute(agent, slash.line, [], new AbortController().signal)
+              if (execution !== undefined) {
+                const reply = execution.result?.text
+                if (typeof reply === 'string' && reply !== '') {
+                  await this.sendDirectReply(conversationId, message.id, reply)
+                } else {
+                  const key = XmtpChannelRuntime.outboxKey(conversationId, message.id)
+                  if (!this.outbox.has(key)) this.outbox.set(key, OUTBOX_ACCEPTED)
+                  await this.persist()
+                }
+                console.log('[xmtp] slash command', conversationId.slice(0, 8), `/${slash.name}`)
+                return
               }
-              await this.persist()
-              console.log('[xmtp] slash command', conversationId.slice(0, 8), `/${slash.name}`)
+            }
+            if (slash.name === 'status') {
+              await this.sendDirectReply(conversationId, message.id, this.formatStatusReply(conversationId, agent))
+              console.log('[xmtp] slash command', conversationId.slice(0, 8), '/status')
               return
             }
+            if (slash.name === 'help') {
+              await this.sendDirectReply(conversationId, message.id, this.formatHelpReply(allowed))
+              console.log('[xmtp] slash command', conversationId.slice(0, 8), '/help')
+              return
+            }
+          } else {
+            await this.sendDirectReply(
+              conversationId,
+              message.id,
+              `Unknown command "/${slash.name}". ${this.formatHelpReply(allowed)}`,
+            )
+            console.log('[xmtp] unknown slash command', conversationId.slice(0, 8), `/${slash.name}`)
+            return
           }
         }
       }
       const busy = agent.status === 'running'
-      if (busy) this.sendBusyAck(conversationId)
+      if (busy) this.sendBusyAck(conversationId, this.config.busyInbound ?? 'queue')
       // `drop`: the busy ack above is the whole reply. The message never
       // enters the agent; it is still marked handled below so a restart
       // doesn't replay stale chat.
@@ -1532,15 +1597,84 @@ class XmtpChannelRuntime {
     }
   }
 
+  /** Send a zero-token reply directly to the conversation and record it in the outbox. */
+  private async sendDirectReply(conversationId: string, inboundMessageId: string, reply: string): Promise<void> {
+    await this.enqueueSend(conversationId, async () => {
+      const conv = await this.conversation(conversationId)
+      if (conv === undefined) return
+      const sent = await conv.sendText(toPlainText(reply))
+      this.outbox.set(XmtpChannelRuntime.outboxKey(conversationId, inboundMessageId), XmtpChannelRuntime.sentId(sent))
+      this.pruneOutbox()
+      this.emitOutbound(conversationId, 'reply', undefined, inboundMessageId)
+    })
+    await this.persist()
+  }
+
+  /** Format the zero-token `/help` reply listing available slash commands. */
+  private formatHelpReply(allowed: readonly string[]): string {
+    const unique = [...new Set(allowed)]
+    const list = unique.map(name => `/${name}`).join(', ')
+    return `Available commands: ${list}.`
+  }
+
+  /** Format the zero-token `/status` reply from live tracker and optional services. */
+  private formatStatusReply(conversationId: string, agent: Agent): string {
+    const lines: string[] = []
+    const tracker = this.turnTrackers.get(conversationId)
+    if (agent.status === 'running' && tracker !== undefined) {
+      const elapsedSec = Math.max(0, Math.round((Date.now() - tracker.startedAt) / 1000))
+      const elapsed = elapsedSec >= 60 ? `${Math.round(elapsedSec / 60)}m` : `${elapsedSec}s`
+      lines.push(`Turn: running (${elapsed} elapsed)`)
+    } else {
+      lines.push(`Turn: ${agent.status}`)
+    }
+    const get = (this.ctx as unknown as { get?: (n: string) => unknown }).get?.bind(this.ctx)
+    try {
+      const goals = get?.('goals') as { get?: (a: Agent) => { phase?: string; objective?: string; roundsStarted?: number; maxGoalRounds?: number } | undefined } | undefined
+      const goal = goals?.get?.(agent)
+      if (goal !== undefined && goal !== null) {
+        const rounds = typeof goal.roundsStarted === 'number' && typeof goal.maxGoalRounds === 'number'
+          ? ` (round ${goal.roundsStarted}/${goal.maxGoalRounds})`
+          : ''
+        lines.push(`Goal: ${goal.phase ?? 'unknown'}${rounds}${goal.objective ? ` — ${goal.objective}` : ''}`)
+      }
+    } catch { /* goals optional */ }
+    try {
+      const treasury = get?.('treasury') as { state?: () => string; getState?: () => string; status?: () => { state?: string } } | undefined
+      const state = typeof treasury?.state === 'function'
+        ? treasury.state()
+        : typeof treasury?.getState === 'function'
+          ? treasury.getState()
+          : typeof treasury?.status === 'function'
+            ? treasury.status()?.state
+            : undefined
+      if (typeof state === 'string' && state !== '') {
+        lines.push(`Treasury: ${state}`)
+      }
+    } catch { /* treasury optional */ }
+    try {
+      const jobs = get?.('jobs') as { running?: (a: Agent) => number; list?: (a: Agent) => readonly { status: string }[] } | undefined
+      if (jobs !== undefined) {
+        const count = typeof jobs.running === 'function'
+          ? jobs.running(agent)
+          : typeof jobs.list === 'function'
+            ? jobs.list(agent).filter(j => j.status === 'running').length
+            : undefined
+        if (typeof count === 'number') lines.push(`Jobs: ${count} running`)
+      }
+    } catch { /* jobs optional */ }
+    return lines.join('\n')
+  }
+
   /** Send the busy ack once per running interval (reset when the agent goes idle). */
-  private sendBusyAck(conversationId: string): void {
+  private sendBusyAck(conversationId: string, kind: BusyAckKind): void {
     if (this.acked.has(conversationId)) return
-    this.sendAck(conversationId)
+    this.sendAck(conversationId, kind, 0)
   }
 
   /** Send the busy ack now (admit-time and timed paths share the send tail). */
-  private sendAck(conversationId: string): void {
-    const text = this.config.busyAck ?? DEFAULT_BUSY_ACK
+  private sendAck(conversationId: string, kind: BusyAckKind, elapsedMs: number): void {
+    const text = formatBusyAck(kind, elapsedMs, this.config.busyAck)
     if (text === '') return
     this.acked.add(conversationId)
     this.lastAckAt.set(conversationId, Date.now())
@@ -1552,60 +1686,86 @@ class XmtpChannelRuntime {
     })
   }
 
-  private async resolveAttachmentContent(message: XmtpDecodedMessage): Promise<Array<{ type: 'text'; text: string } | { type: 'image'; attachment: unknown }>> {
+  private async resolveAttachmentContent(message: XmtpDecodedMessage): Promise<{
+    content: Array<{ type: 'text'; text: string } | { type: 'image'; attachment: unknown }>
+    errorNotice?: string
+  }> {
     const sdk = this.sdk as XmtpSdk
     if (typeof sdk.isText === 'function' && sdk.isText(message) && typeof message.content === 'string') {
-      return [{ type: 'text', text: message.content }]
+      return { content: [{ type: 'text', text: message.content }] }
     }
     if (typeof sdk.isRemoteAttachment === 'function' && sdk.isRemoteAttachment(message)) {
+      const remote = message.content as unknown as import('./xmtp.ts').XmtpRemoteAttachment
+      let filename: string | undefined = remote?.filename
       try {
-        const remote = message.content as unknown as import('./xmtp.ts').XmtpRemoteAttachment
         const res = await fetch(remote.url)
-        if (!res.ok) throw new Error(`fetch ${remote.url} ${res.status}`)
+        if (!res.ok) throw new Error(`fetch returned HTTP ${res.status}`)
         const encrypted = new Uint8Array(await res.arrayBuffer())
         const attachment = sdk.decryptAttachment(encrypted, remote)
         const mimeType: string = attachment.mimeType ?? 'image/png'
         const data: Uint8Array = attachment.content
-        const filename: string | undefined = attachment.filename ?? remote.filename
+        filename = attachment.filename ?? remote.filename
         // Only image types go through the attachment store; other files become text description
         const isImage = mimeType.startsWith('image/')
         if (isImage && (this.ctx as unknown as { attachments?: unknown }).attachments) {
           try {
             const ref = await (this.ctx as unknown as { attachments: { saveImage: (i: unknown) => Promise<unknown> } }).attachments.saveImage({ data, mediaType: mimeType as never, filename })
-            return [{ type: 'image', attachment: ref }]
-          } catch {
-            // saveImage validation failed (too large, unsupported) — fall back to text notice
+            return { content: [{ type: 'image', attachment: ref }] }
+          } catch (saveError) {
+            const label = filename ?? mimeType
+            const reason = saveError instanceof Error ? saveError.message : String(saveError)
+            return {
+              content: [],
+              errorNotice: `I couldn't process attachment "${label}": ${reason}. Please try a smaller or supported image.`,
+            }
           }
         }
         if (isImage) {
           // No attachment store — still deliver as text with filename hint
-          return [{ type: 'text', text: `[image ${filename ?? mimeType} ${data.byteLength} bytes — attachment store unavailable]` }]
+          return { content: [{ type: 'text', text: `[image ${filename ?? mimeType} ${data.byteLength} bytes — attachment store unavailable]` }] }
         }
-        return [{ type: 'text', text: `[file ${filename ?? 'attachment'} ${mimeType} ${data.byteLength} bytes]` }]
+        return { content: [{ type: 'text', text: `[file ${filename ?? 'attachment'} ${mimeType} ${data.byteLength} bytes]` }] }
       } catch (error) {
         const msg = error instanceof Error ? error.message : String(error)
-        return [{ type: 'text', text: `[failed to fetch remote attachment: ${msg}]` }]
+        const label = filename ?? 'remote attachment'
+        return {
+          content: [],
+          errorNotice: `I couldn't retrieve attachment "${label}": ${msg}. Please try resending it.`,
+        }
       }
     }
     if (typeof sdk.isAttachment === 'function' && sdk.isAttachment(message)) {
+      let filename: string | undefined
       try {
         const att = message.content as { mimeType: string; content: Uint8Array; filename?: string }
         const mimeType = att.mimeType ?? 'application/octet-stream'
         const data = att.content
-        const filename = att.filename
+        filename = att.filename
         const isImage = mimeType.startsWith('image/')
         if (isImage && (this.ctx as unknown as { attachments?: unknown }).attachments) {
           try {
             const ref = await (this.ctx as unknown as { attachments: { saveImage: (i: unknown) => Promise<unknown> } }).attachments.saveImage({ data, mediaType: mimeType as never, filename })
-            return [{ type: 'image', attachment: ref }]
-          } catch {}
+            return { content: [{ type: 'image', attachment: ref }] }
+          } catch (saveError) {
+            const label = filename ?? mimeType
+            const reason = saveError instanceof Error ? saveError.message : String(saveError)
+            return {
+              content: [],
+              errorNotice: `I couldn't process attachment "${label}": ${reason}. Please try a smaller or supported image.`,
+            }
+          }
         }
-        return [{ type: 'text', text: `[file ${filename ?? 'attachment'} ${mimeType} ${data.byteLength} bytes]` }]
-      } catch {
-        return [{ type: 'text', text: '[attachment could not be decoded]' }]
+        return { content: [{ type: 'text', text: `[file ${filename ?? 'attachment'} ${mimeType} ${data.byteLength} bytes]` }] }
+      } catch (error) {
+        const msg = error instanceof Error ? error.message : String(error)
+        const label = filename ?? 'attachment'
+        return {
+          content: [],
+          errorNotice: `I couldn't decode attachment "${label}": ${msg}. Please try resending it.`,
+        }
       }
     }
-    return [{ type: 'text', text: String(message.content ?? '') }]
+    return { content: [{ type: 'text', text: String(message.content ?? '') }] }
   }
 
   /**

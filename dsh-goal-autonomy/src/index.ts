@@ -3,7 +3,7 @@ import type { Context } from '@deepseek-ai/cordis'
 import z from '@deepseek-ai/schemastery'
 import { goalToolExecution, operatorHold, reject, requireRootAgent } from './authority.ts'
 import type { AgentLike, GoalViewLike } from './authority.ts'
-import { installLifecycle } from './lifecycle.ts'
+import { DEFAULT_PATROL_CRON, DEFAULT_PATROL_SESSION_ID, DEFAULT_PATROL_TITLE, installLifecycle } from './lifecycle.ts'
 import type { LifecycleConfig, PatrolConfig } from './lifecycle.ts'
 
 export const name = 'goal-autonomy'
@@ -21,11 +21,14 @@ export const Config: z<Config> = z.object({
   maxAutonomousGoalRounds: z.number().step(1).min(1).default(24),
   blockedAfterConsecutiveRounds: z.number().step(1).min(1).default(3),
   waitForBackgroundJobs: z.boolean().default(true),
+  operatorHoldFile: z.string().optional(),
   patrol: z.object({
     enabled: z.boolean().default(true),
-    cron: z.string().default('15 */6 * * *'),
-    sessionId: z.string().default('herald-patrol'),
-    title: z.string().default('Herald autonomous patrol'),
+    cron: z.string().default(DEFAULT_PATROL_CRON),
+    timezone: z.string().default('UTC'),
+    sessionId: z.string().default(DEFAULT_PATROL_SESSION_ID),
+    title: z.string().default(DEFAULT_PATROL_TITLE),
+    prompt: z.string().optional(),
   }).default({}),
 })
 

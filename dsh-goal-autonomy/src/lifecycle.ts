@@ -1,18 +1,35 @@
 /** Lifecycle: restart rearm, background-job hold, treasury circuit-breaker, schedule/resolve-agent fallback, idempotent patrol seeding. All ctx access is guarded so absent optional services stay dormant. */
-import { GoalAutonomyError, operatorHold } from './authority.ts'
-import type { AgentLike, GoalViewLike } from './authority.ts'
+import { GoalAutonomyError, createFileOperatorHoldStore, operatorHold } from './authority.ts'
+import type { AgentLike, GoalViewLike, OperatorHoldStore } from './authority.ts'
 
 export const DEFAULT_PATROL_CRON = '15 */6 * * *'
 export const DEFAULT_PATROL_SESSION_ID = 'herald-patrol'
 export const DEFAULT_PATROL_TITLE = 'Herald autonomous patrol'
 export const PATROL_PROMPT = 'Autonomous patrol: assess whether multi-step work is needed. If yes, create_goal with an ordered todo_write checklist and work it; if nominal, do a single-turn scan and finish. Record durable outcomes in memory.md.'
 
-export interface PatrolConfig { enabled?: boolean; cron?: string; sessionId?: string; title?: string; prompt?: string }
+export interface PatrolConfig { enabled?: boolean; cron?: string; timezone?: string; sessionId?: string; title?: string; prompt?: string }
 export interface LifecycleConfig {
   maxAutonomousGoalRounds?: number
   waitForBackgroundJobs?: boolean
   treasuryBlockOn?: readonly string[]
+  operatorHoldFile?: string
+  operatorHoldStore?: OperatorHoldStore
   patrol?: PatrolConfig
+}
+export interface GoalTreasuryNotification {
+  event: 'blocked' | 'rearm-skipped'
+  agentId: string
+  goalId: string
+  goalObjective: string
+  treasuryState: string
+  message: string
+}
+export function formatTreasuryBlockNotice(params: Omit<GoalTreasuryNotification, 'message'>): GoalTreasuryNotification {
+  const action = params.event === 'rearm-skipped' ? 'Goal rearm skipped' : 'Goal paused'
+  const objective = params.goalObjective.trim().slice(0, 120)
+  const label = objective ? `${params.goalId}: "${objective}"` : params.goalId
+  const message = `${action} (${label}): treasury is ${params.treasuryState}. Fund the agent treasury to unblock, then run /goal resume (or /goal clear to drop it).`
+  return { ...params, message }
 }
 export interface ScheduleLike {
   list(req?: { active?: boolean; limit?: number; offset?: number }): Promise<{ items: readonly ScheduleEntryLike[] }>
@@ -29,7 +46,7 @@ export function patrolRequest(patrol: PatrolConfig = {}): ScheduleCreateRequestL
   return {
     title: patrol.title ?? DEFAULT_PATROL_TITLE,
     prompt: patrol.prompt ?? PATROL_PROMPT,
-    timing: { kind: 'cron', cron: { expression: patrol.cron ?? DEFAULT_PATROL_CRON, timezone: 'UTC' } },
+    timing: { kind: 'cron', cron: { expression: patrol.cron ?? DEFAULT_PATROL_CRON, timezone: patrol.timezone ?? 'UTC' } },
     // new_once: first delivery creates the standalone session, later ones reuse it.
     target: { kind: 'new_once', create: {} },
   }
@@ -69,6 +86,7 @@ export function treasuryTrips(state: string, blockOn: readonly string[] = ['depl
 
 interface AnyCtx {
   on(event: string, fn: (...args: never[]) => unknown): unknown
+  emit?(event: string, ...args: unknown[]): unknown
   get(name: string): unknown
   goals?: { get(a: AgentLike): GoalViewLike | undefined; resume(a: AgentLike, ref: { id: string; revision: number }): unknown; block(a: AgentLike, ref: { id: string; revision: number }, r: { code: string; message: string }): unknown }
   agents?: { get(id: string): AgentLike | undefined; list(): AgentLike[]; create?(...a: unknown[]): Promise<AgentLike>; resume?(...a: unknown[]): Promise<AgentLike> }
@@ -93,13 +111,25 @@ export async function resolveAgentFallback(ctx: AnyCtx, sessionId: string, next:
 
 /** Install all lifecycle listeners on a cordis-like ctx. Returns patrol-seed result when schedule present. */
 export async function installLifecycle(ctx: AnyCtx, config: LifecycleConfig = {}): Promise<{ patrol: { created: boolean; reason: string } }> {
+  if (config.operatorHoldStore) operatorHold.attachStore(config.operatorHoldStore)
+  else if (config.operatorHoldFile) operatorHold.attachStore(createFileOperatorHoldStore(config.operatorHoldFile))
+  const emitNotice = (notice: GoalTreasuryNotification): void => {
+    ctx.logger?.warn(`goal-autonomy: ${notice.message}`)
+    try {
+      const emit = (ctx as { emit?: unknown }).emit
+      if (typeof emit === 'function') (emit as (ev: string, p: unknown) => unknown).call(ctx, 'goal-autonomy/treasury-blocked', notice)
+    } catch { /* no channel listener mounted or emit failed */ }
+  }
   const on = ctx.on.bind(ctx)
   const blockOn = config.treasuryBlockOn ?? ['depleted']
   let treasuryState: string | undefined
   on('agent/created', (p: { agent: AgentLike }) => {
     const goal = ctx.goals?.get(p.agent)
-    if (shouldRearm(goal, { operatorHeld: operatorHold.isHeld(p.agent.id), ...(treasuryState ? { treasuryState } : {}) }) && goal) {
+    const held = operatorHold.isHeld(p.agent.id)
+    if (shouldRearm(goal, { operatorHeld: held, ...(treasuryState ? { treasuryState } : {}) }) && goal) {
       try { ctx.goals?.resume(p.agent, { id: goal.id, revision: goal.revision }) } catch (e) { ctx.logger?.warn(`goal-autonomy: rearm failed: ${String(e)}`) }
+    } else if (goal && goal.phase === 'active' && goal.activation === 'disarmed' && !held && (treasuryState === 'critical' || treasuryState === 'depleted')) {
+      emitNotice(formatTreasuryBlockNotice({ event: 'rearm-skipped', agentId: p.agent.id, goalId: goal.id, goalObjective: goal.objective, treasuryState }))
     }
   })
   on('command/run', (p: { agent?: AgentLike; name?: string; input?: string; agentId?: string }) => {
@@ -111,7 +141,11 @@ export async function installLifecycle(ctx: AnyCtx, config: LifecycleConfig = {}
       for (const agent of ctx.agents?.list() ?? []) {
         const goal = ctx.goals?.get(agent)
         if (goal?.phase === 'active') {
-          try { ctx.goals?.block(agent, { id: goal.id, revision: goal.revision }, { code: 'treasury-depleted', message: `Treasury ${treasuryState}: goal blocked by circuit-breaker` }) } catch { /* stale ref: next patrol re-evaluates */ }
+          const notice = formatTreasuryBlockNotice({ event: 'blocked', agentId: agent.id, goalId: goal.id, goalObjective: goal.objective, treasuryState })
+          try {
+            ctx.goals?.block(agent, { id: goal.id, revision: goal.revision }, { code: 'treasury-depleted', message: notice.message })
+            emitNotice(notice)
+          } catch { /* stale ref: next patrol re-evaluates */ }
         }
       }
     }
@@ -121,7 +155,13 @@ export async function installLifecycle(ctx: AnyCtx, config: LifecycleConfig = {}
     const code = p.reason?.code ?? p.reason?.kind ?? ''
     if (!/TREASURY_DENIED/i.test(code)) return
     const goal = ctx.goals?.get(agent)
-    if (goal?.phase === 'active') try { ctx.goals?.block(agent, { id: goal.id, revision: goal.revision }, { code: 'treasury-depleted', message: 'Treasury denied turn (TREASURY_DENIED)' }) } catch { /* ignore */ }
+    if (goal?.phase === 'active') {
+      const notice = formatTreasuryBlockNotice({ event: 'blocked', agentId: agent.id, goalId: goal.id, goalObjective: goal.objective, treasuryState: 'denied (TREASURY_DENIED)' })
+      try {
+        ctx.goals?.block(agent, { id: goal.id, revision: goal.revision }, { code: 'treasury-depleted', message: notice.message })
+        emitNotice(notice)
+      } catch { /* ignore */ }
+    }
   })
   // Background-job hold at pre-step for goal rounds.
   on('agent/pre-step', async (p: { agent: AgentLike; messages?: readonly { source?: { kind: string } }[]; signal?: AbortSignal }, next: () => Promise<unknown>) => {

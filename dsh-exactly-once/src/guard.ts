@@ -87,7 +87,6 @@ export class ExactlyOnceRuntime {
   private readonly agentIds = new WeakMap<object, string>()
   private repeatEvidence: RepeatEvidenceReader | undefined
   private agentSeq = 0
-  private attempts = 0
 
   constructor(options: GuardOptions) {
     this.writes = options.writes
@@ -179,7 +178,7 @@ export class ExactlyOnceRuntime {
     this.inFlight.set(key, attempt)
     try {
       const result = await next()
-      const stamped = this.maybeStamp(result)
+      const stamped = this.maybeStamp(result, exec.callId)
       this.settled.set(key, { result: cloneJson(stamped), at: this.now() })
       this.outcomes.set(identity, {
         name: exec.name,
@@ -222,18 +221,30 @@ export class ExactlyOnceRuntime {
   }
 
   /**
+   * Derive a stable, non-resetting `eo_` attempt identifier from `callId`,
+   * falling back to a timestamp + random suffix when `callId` is absent.
+   */
+  private formatAttemptId(callId: unknown): string {
+    const raw = typeof callId === 'string' || typeof callId === 'number'
+      ? String(callId).trim().replace(/[^A-Za-z0-9_-]+/g, '_').slice(0, 64)
+      : ''
+    if (raw.length > 0 && raw !== '_') return `eo_${raw}`
+    return `eo_${this.now().toString(36)}_${Math.random().toString(36).slice(2, 8)}`
+  }
+
+  /**
    * Stamp ambiguous write errors with an attempt trailer so a retrying
    * model knows the exact call is ledger-checked first. Successes and
    * classified failures pass through byte-identical.
    */
-  private maybeStamp(result: ToolExecutionResult): ToolExecutionResult {
+  private maybeStamp(result: ToolExecutionResult, callId?: unknown): ToolExecutionResult {
     if (!result.isError) return result
     const code = result.error?.info?.code
     if (code !== undefined && !AMBIGUOUS_CODES.has(code)) return result
-    this.attempts += 1
+    const attemptId = this.formatAttemptId(callId)
     const trailer: ContentBlock = {
       type: 'text',
-      text: `[exactly-once attempt eo_${this.attempts}: effect state unknown — retrying this exact call is checked against the attempt ledger before re-dispatch.]`,
+      text: `[exactly-once attempt ${attemptId}: effect state unknown — retrying this exact call is checked against the attempt ledger before re-dispatch.]`,
     }
     return { ...result, content: [...result.content, trailer] }
   }

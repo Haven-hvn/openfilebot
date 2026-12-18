@@ -1209,3 +1209,133 @@ describe('step2: slashCommands / goalReplyMode / schedule-resolve-agent', () => 
     expect(other).toBe('next-agent')
   })
 })
+
+// ── Focus 3 UX improvements ──────────────────────────────────────────────────
+
+describe('Focus 3 UX improvements', () => {
+  it('formatBusyAck returns context-accurate messages and respects explicit overrides', () => {
+    expect(channelXmtp.formatBusyAck('idle-delay', 120_000)).toBe('Still on this — working through it now (~2m elapsed).')
+    expect(channelXmtp.formatBusyAck('idle-delay', 10_000)).toBe('Still on this — working through it now (~1m elapsed).')
+    expect(channelXmtp.formatBusyAck('queue', 0)).toBe('Got this — queued behind your current request.')
+    expect(channelXmtp.formatBusyAck('steer', 0)).toBe('Got this — folding it into the current step.')
+    expect(channelXmtp.formatBusyAck('coalesce', 0)).toBe('Got this — batching new messages for the next reply.')
+    expect(channelXmtp.formatBusyAck('drop', 0)).toBe("I'm busy with a request right now and skipped this message — please resend once I reply.")
+    expect(channelXmtp.formatBusyAck('drop', 0, 'custom ack')).toBe('custom ack')
+    expect(channelXmtp.formatBusyAck('queue', 0, '')).toBe('')
+  })
+
+  it('sends drop-specific busyAck by default when busyAck is omitted', async () => {
+    const { world, llm, conversation } = await harness({ busyAck: undefined, busyInbound: 'drop' })
+    const slow = gate()
+    llm.script.push({ text: 'first answer', gate: slow.promise })
+
+    world.onValue!(inbound({ id: 'msg-1' }))
+    await vi.waitFor(() => { expect(llm.requests).toHaveLength(1) })
+    world.onValue!(inbound({ id: 'msg-2', content: 'second' }))
+
+    await vi.waitFor(() => {
+      expect(conversation.sent).toEqual([channelXmtp.DEFAULT_BUSY_ACKS.drop])
+    })
+    slow.open()
+    await vi.waitFor(() => {
+      expect(conversation.sent).toEqual([channelXmtp.DEFAULT_BUSY_ACKS.drop, 'first answer'])
+    })
+  })
+
+  it('formatTurnErrorMessage maps recoverable error categories and preserves overrides', () => {
+    expect(channelXmtp.formatTurnErrorMessage('RESOURCE_EXHAUSTED: 429 rate limit')).toContain('rate limit')
+    expect(channelXmtp.formatTurnErrorMessage('TREASURY_DENIED: DEPLETED')).toContain('treasury is out of funds')
+    expect(channelXmtp.formatTurnErrorMessage('401 Unauthorized: invalid API_KEY')).toContain('authentication or configuration')
+    expect(channelXmtp.formatTurnErrorMessage('ETIMEDOUT: request timed out')).toContain('timed out')
+    expect(channelXmtp.formatTurnErrorMessage('MALFORMED_RESPONSE: bad json')).toBe(channelXmtp.DEFAULT_TURN_ERROR_MESSAGE)
+    expect(channelXmtp.formatTurnErrorMessage('429', '')).toBe('')
+    expect(channelXmtp.formatTurnErrorMessage('429', 'custom error')).toBe('custom error')
+  })
+
+  it('surfaces rate-limit error copy on empty error turns when turnErrorMessage is omitted', async () => {
+    const { world, llm, conversation } = await harness({ turnErrorMessage: undefined })
+    llm.script.push({ error: { code: 'RATE_LIMIT', message: '429 too many requests' } })
+    world.onValue!(inbound({ id: 'msg-rl' }))
+    await vi.waitFor(() => {
+      expect(conversation.sent).toEqual(['I hit a rate limit working on that request — please wait a moment and try again.'])
+    })
+  })
+
+  it('handles /status, /help, and unknown /cmd zero-token without catching file paths or URLs', async () => {
+    expect(channelXmtp.parseSlashCommand('/data/foo')).toBeUndefined()
+    expect(channelXmtp.parseSlashCommand('/usr/local/bin/node')).toBeUndefined()
+    expect(channelXmtp.parseSlashCommand('https://example.com/a')).toBeUndefined()
+
+    const { ctx, world, llm, conversation } = await harness()
+    ctx.provide('goals' as never, {
+      get: () => ({ phase: 'active', objective: 'ship release', roundsStarted: 2, maxGoalRounds: 24 }),
+    } as never)
+    ctx.provide('treasury' as never, { state: () => 'funded' } as never)
+    ctx.provide('jobs' as never, { running: () => 1 } as never)
+
+    world.onValue!(inbound({ id: 'msg-status', content: '/status' }))
+    await vi.waitFor(() => { expect(conversation.sent).toHaveLength(1) })
+    expect(conversation.sent[0]).toContain('Turn: idle')
+    expect(conversation.sent[0]).toContain('Goal: active (round 2/24) — ship release')
+    expect(conversation.sent[0]).toContain('Treasury: funded')
+    expect(conversation.sent[0]).toContain('Jobs: 1 running')
+
+    world.onValue!(inbound({ id: 'msg-help', content: '/help' }))
+    await vi.waitFor(() => { expect(conversation.sent).toHaveLength(2) })
+    expect(conversation.sent[1]).toBe('Available commands: /goal, /compact, /status, /help.')
+
+    world.onValue!(inbound({ id: 'msg-unknown', content: '/bogus' }))
+    await vi.waitFor(() => { expect(conversation.sent).toHaveLength(3) })
+    expect(conversation.sent[2]).toBe('Unknown command "/bogus". Available commands: /goal, /compact, /status, /help.')
+    expect(llm.requests).toHaveLength(0)
+  })
+
+  it('replies immediately when an inbound remote attachment fails to fetch or decrypt', async () => {
+    const { world, llm, conversation } = await harness()
+    const origFetch = globalThis.fetch
+    globalThis.fetch = vi.fn(async () => ({ ok: false, status: 404 })) as unknown as typeof fetch
+    try {
+      internals.sdk!.isRemoteAttachment = (msg: XmtpDecodedMessage) => msg.id === 'msg-att-fail'
+      world.onValue!(inbound({
+        id: 'msg-att-fail',
+        content: {
+          url: 'https://example.invalid/missing.bin',
+          filename: 'cover.png',
+          contentDigest: '',
+          secret: new Uint8Array(),
+          salt: new Uint8Array(),
+          nonce: new Uint8Array(),
+          scheme: 'https',
+        },
+      }))
+      await vi.waitFor(() => { expect(conversation.sent).toHaveLength(1) })
+      expect(conversation.sent[0]).toContain('cover.png')
+      expect(conversation.sent[0]).toContain('HTTP 404')
+      expect(llm.requests).toHaveLength(0)
+      expect(runtime().outbox.get('conv-1\nmsg-att-fail')).toBe('sent-1')
+    } finally {
+      globalThis.fetch = origFetch
+    }
+  })
+
+  it('replies immediately when an inbound image fails saveImage validation', async () => {
+    const { ctx, world, llm, conversation } = await harness()
+    ctx.provide('attachments' as never, {
+      saveImage: async () => { throw new Error('image exceeds max size 5MB') },
+    } as never)
+    internals.sdk!.isAttachment = (msg: XmtpDecodedMessage) => msg.id === 'msg-att-big'
+    world.onValue!(inbound({
+      id: 'msg-att-big',
+      content: {
+        filename: 'huge.png',
+        mimeType: 'image/png',
+        content: new Uint8Array([1, 2, 3]),
+      },
+    }))
+    await vi.waitFor(() => { expect(conversation.sent).toHaveLength(1) })
+    expect(conversation.sent[0]).toContain('huge.png')
+    expect(conversation.sent[0]).toContain('image exceeds max size 5MB')
+    expect(llm.requests).toHaveLength(0)
+    expect(runtime().outbox.get('conv-1\nmsg-att-big')).toBe('sent-1')
+  })
+})

@@ -1,7 +1,10 @@
+import { mkdtempSync, rmSync, writeFileSync } from 'node:fs'
+import { tmpdir } from 'node:os'
+import { join } from 'node:path'
 import { describe, expect, it, vi } from 'vitest'
 import { createGoalHandlers, assertTodosComplete, clampRounds, renderAutonomousWrapup } from '../src/index.ts'
-import { OperatorHold, goalToolExecution, requireRootAgent } from '../src/authority.ts'
-import { DEFAULT_PATROL_CRON, ensurePatrol, installLifecycle, patrolRequest, shouldRearm, treasuryTrips, runningJobs } from '../src/lifecycle.ts'
+import { OperatorHold, createFileOperatorHoldStore, goalToolExecution, requireRootAgent } from '../src/authority.ts'
+import { DEFAULT_PATROL_CRON, DEFAULT_PATROL_TITLE, ensurePatrol, formatTreasuryBlockNotice, installLifecycle, patrolRequest, shouldRearm, treasuryTrips, runningJobs } from '../src/lifecycle.ts'
 
 function fakeWorld(phase: string = 'blocked') {
   let goal: any = { id: 'g1', revision: 2, objective: 'ship', phase, roundsStarted: 1, maxGoalRounds: 24, activation: 'disarmed', blockedReason: { code: 'x', message: 'stuck' } }
@@ -34,6 +37,36 @@ describe('sovereign authority', () => {
     h.observeCommand('a1', 'goal', 'pause'); expect(h.isHeld('a1')).toBe(true)
     h.observeCommand('a1', 'goal', 'resume'); expect(h.isHeld('a1')).toBe(false)
     h.observeCommand('a1', 'other', 'pause'); expect(h.isHeld('a1')).toBe(false)
+  })
+  it('operator hold persists across restart via file store and fails soft on corrupt/missing file', () => {
+    const dir = mkdtempSync(join(tmpdir(), 'dsh-goal-hold-'))
+    const file = join(dir, 'nested', 'operator-hold.json')
+    try {
+      const store1 = createFileOperatorHoldStore(file)
+      const h1 = new OperatorHold(store1)
+      expect(h1.list()).toEqual([])
+      h1.observeCommand('a1', 'goal', 'pause')
+      h1.observeCommand('a2', 'goal', 'pause')
+      expect(h1.list()).toEqual(['a1', 'a2'])
+
+      // Simulated process restart: fresh OperatorHold instance reading same file
+      const h2 = new OperatorHold(createFileOperatorHoldStore(file))
+      expect(h2.isHeld('a1')).toBe(true)
+      expect(h2.isHeld('a2')).toBe(true)
+      h2.observeCommand('a1', 'goal', 'resume')
+      h2.observeCommand('a2', 'goal', 'clear')
+
+      const h3 = new OperatorHold(createFileOperatorHoldStore(file))
+      expect(h3.isHeld('a1')).toBe(false)
+      expect(h3.isHeld('a2')).toBe(false)
+
+      // Corrupt JSON fails soft
+      writeFileSync(file, '{not valid json', 'utf8')
+      const h4 = new OperatorHold(createFileOperatorHoldStore(file))
+      expect(h4.list()).toEqual([])
+    } finally {
+      rmSync(dir, { recursive: true, force: true })
+    }
   })
 })
 describe('tools', () => {
@@ -96,5 +129,103 @@ describe('lifecycle', () => {
     await new Promise(r => setTimeout(r, 0))
     expect(ctx.inject).toHaveBeenCalledWith(['schedule'], expect.any(Function))
     expect(schedule.create).toHaveBeenCalledTimes(1)
+  })
+  it('patrolRequest supports custom title, prompt, cron and timezone while keeping defaults', () => {
+    const def = patrolRequest()
+    expect(def.title).toBe(DEFAULT_PATROL_TITLE)
+    expect(def.timing.cron.timezone).toBe('UTC')
+    const custom = patrolRequest({ title: 'Custom patrol', prompt: 'Check status', cron: '0 * * * *', timezone: 'America/New_York' })
+    expect(custom.title).toBe('Custom patrol')
+    expect(custom.prompt).toBe('Check status')
+    expect(custom.timing.cron).toEqual({ expression: '0 * * * *', timezone: 'America/New_York' })
+  })
+  it('emits actionable treasury notifications on block and skipped rearm, and works without emit', async () => {
+    const listeners = new Map<string, (...args: any[]) => any>()
+    const emitted: Array<{ event: string; payload: any }> = []
+    let goal: any = { id: 'g-treasury', revision: 1, objective: 'publish report', phase: 'active', roundsStarted: 1, maxGoalRounds: 10, activation: 'disarmed' }
+    const agent: any = { id: 'agent-t', status: 'idle', session: { header: { origin: 'user' } } }
+    const goals = {
+      get: () => goal,
+      resume: vi.fn(),
+      block: vi.fn((_a: any, _r: any, reason: any) => { goal = { ...goal, phase: 'blocked', blockedReason: reason }; return goal }),
+    }
+    const logger = { warn: vi.fn() }
+    const ctx: any = {
+      on: (ev: string, fn: any) => { listeners.set(ev, fn) },
+      emit: (ev: string, payload: any) => { emitted.push({ event: ev, payload }) },
+      get: () => undefined,
+      goals,
+      agents: { list: () => [agent], get: () => agent },
+      logger,
+    }
+    await installLifecycle(ctx, { treasuryBlockOn: ['depleted'] })
+
+    // Treasury depleted blocks active goal and emits actionable notice
+    listeners.get('treasury/state-changed')!({ current: 'depleted' })
+    expect(goals.block).toHaveBeenCalledTimes(1)
+    expect(emitted).toHaveLength(1)
+    expect(emitted[0]!.event).toBe('goal-autonomy/treasury-blocked')
+    const msg = emitted[0]!.payload.message as string
+    expect(msg).toContain('g-treasury')
+    expect(msg).toContain('publish report')
+    expect(msg).toContain('depleted')
+    expect(msg).toContain('Fund')
+    expect(msg).toContain('/goal resume')
+    expect(msg).toContain('/goal clear')
+    expect(logger.warn).toHaveBeenCalled()
+
+    // Rearm skipped on agent/created while treasury is depleted
+    goal = { ...goal, phase: 'active', activation: 'disarmed' }
+    listeners.get('agent/created')!({ agent })
+    expect(goals.resume).not.toHaveBeenCalled()
+    expect(emitted).toHaveLength(2)
+    expect(emitted[1]!.payload.event).toBe('rearm-skipped')
+    expect(emitted[1]!.payload.message).toContain('/goal resume')
+
+    // turn/end TREASURY_DENIED blocks and notifies
+    listeners.get('turn/end')!({ agent, reason: { code: 'TREASURY_DENIED' } })
+    expect(emitted).toHaveLength(3)
+    expect(emitted[2]!.payload.treasuryState).toContain('TREASURY_DENIED')
+
+    // Pure helper format
+    const formatted = formatTreasuryBlockNotice({ event: 'blocked', agentId: 'a1', goalId: 'g9', goalObjective: 'sync', treasuryState: 'critical' })
+    expect(formatted.message).toContain('critical')
+
+    // Gracefully handles ctx without emit (no channel listener mounted)
+    const quietListeners = new Map<string, (...args: any[]) => any>()
+    let quietGoal: any = { id: 'g-quiet', revision: 1, objective: 'run job', phase: 'active', roundsStarted: 0, maxGoalRounds: 5, activation: 'disarmed' }
+    const quietCtx: any = {
+      on: (ev: string, fn: any) => { quietListeners.set(ev, fn) },
+      get: () => undefined,
+      goals: { get: () => quietGoal, resume: vi.fn(), block: vi.fn(() => { quietGoal = { ...quietGoal, phase: 'blocked' } }) },
+      agents: { list: () => [agent] },
+      logger: { warn: vi.fn() },
+    }
+    await installLifecycle(quietCtx, {})
+    expect(() => quietListeners.get('treasury/state-changed')!({ current: 'depleted' })).not.toThrow()
+    expect(quietCtx.goals.block).toHaveBeenCalledTimes(1)
+  })
+  it('installLifecycle hydrates persisted operatorHoldStore and blocks rearm after restart', async () => {
+    const listeners = new Map<string, (...args: any[]) => any>()
+    const goal: any = { id: 'g-held', revision: 1, objective: 'keep going', phase: 'active', roundsStarted: 0, maxGoalRounds: 5, activation: 'disarmed' }
+    const agent: any = { id: 'agent-persisted-hold', status: 'idle', session: { header: { origin: 'user' } } }
+    const saved = ['agent-persisted-hold']
+    const store = { load: () => saved, save: vi.fn() }
+    const resume = vi.fn()
+    const ctx: any = {
+      on: (ev: string, fn: any) => { listeners.set(ev, fn) },
+      get: () => undefined,
+      goals: { get: () => goal, resume, block: vi.fn() },
+      agents: { list: () => [agent] },
+      logger: { warn: vi.fn() },
+    }
+    await installLifecycle(ctx, { operatorHoldStore: store })
+    listeners.get('agent/created')!({ agent })
+    expect(resume).not.toHaveBeenCalled()
+    // Explicit /goal resume clears persisted hold
+    listeners.get('command/run')!({ agent, name: 'goal', input: 'resume' })
+    expect(store.save).toHaveBeenCalledWith([])
+    listeners.get('agent/created')!({ agent })
+    expect(resume).toHaveBeenCalledTimes(1)
   })
 })

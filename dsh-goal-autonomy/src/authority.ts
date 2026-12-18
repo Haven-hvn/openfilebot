@@ -1,4 +1,7 @@
 /** Sovereign authority for goal tools: any live root-agent turn may manage goals; only subagents are rejected and only an explicit operator /goal pause holds. Mirrors upstream tool-goal authority.ts shapes (goalToolExecution/GoalToolExecution) without requireDirectHuman. */
+import { mkdirSync, readFileSync, renameSync, writeFileSync } from 'node:fs'
+import { dirname } from 'node:path'
+
 export interface GoalViewLike {
   id: string; revision: number; objective: string
   phase: 'active' | 'paused' | 'blocked' | 'complete'
@@ -20,12 +23,75 @@ export class GoalAutonomyError extends Error {
 export function reject(message: string, code = 'GOAL_TOOL_AUTHORITY_REQUIRED'): never {
   throw new GoalAutonomyError(message, code)
 }
+/** Persistence backend for OperatorHold state across process restarts. */
+export interface OperatorHoldStore {
+  load(): readonly string[]
+  save(agentIds: readonly string[]): void
+}
+
+/** Atomic JSON file-backed OperatorHoldStore. Fails soft on missing/corrupt files. */
+export function createFileOperatorHoldStore(filePath: string): OperatorHoldStore {
+  return {
+    load(): readonly string[] {
+      try {
+        const raw = readFileSync(filePath, 'utf8')
+        const parsed = JSON.parse(raw) as unknown
+        if (Array.isArray(parsed)) return parsed.filter((id): id is string => typeof id === 'string' && id.length > 0)
+        if (parsed && typeof parsed === 'object' && Array.isArray((parsed as { held?: unknown }).held)) {
+          return (parsed as { held: unknown[] }).held.filter((id): id is string => typeof id === 'string' && id.length > 0)
+        }
+        return []
+      } catch {
+        return []
+      }
+    },
+    save(agentIds: readonly string[]): void {
+      mkdirSync(dirname(filePath), { recursive: true })
+      const tmp = `${filePath}.${process.pid}.tmp`
+      writeFileSync(tmp, JSON.stringify({ held: [...agentIds] }, null, 2) + '\n', 'utf8')
+      renameSync(tmp, filePath)
+    },
+  }
+}
+
 /** Operator hold: set only by explicit /goal pause command, cleared by resume/clear. */
 export class OperatorHold {
   private readonly held = new Set<string>()
-  hold(agentId: string): void { this.held.add(agentId) }
-  release(agentId: string): void { this.held.delete(agentId) }
+  private store: OperatorHoldStore | undefined
+  constructor(store?: OperatorHoldStore) {
+    if (store) this.attachStore(store)
+  }
+  /** Attach a persistence store, hydrating any previously saved holds. */
+  attachStore(store: OperatorHoldStore): void {
+    this.store = store
+    const loaded = new Set<string>()
+    try {
+      for (const id of store.load()) {
+        if (typeof id === 'string' && id.length > 0) {
+          loaded.add(id)
+          this.held.add(id)
+        }
+      }
+    } catch { /* unreadable store should not block startup */ }
+    for (const id of this.held) {
+      if (!loaded.has(id)) { this.persist(); break }
+    }
+  }
+  private persist(): void {
+    if (!this.store) return
+    try { this.store.save(this.list()) } catch { /* stay resilient to transient FS errors */ }
+  }
+  hold(agentId: string): void {
+    if (this.held.has(agentId)) return
+    this.held.add(agentId)
+    this.persist()
+  }
+  release(agentId: string): void {
+    if (!this.held.delete(agentId)) return
+    this.persist()
+  }
   isHeld(agentId: string): boolean { return this.held.has(agentId) }
+  list(): string[] { return Array.from(this.held).sort() }
   /** Track command/run events: name==='goal' and input pause/resume/clear. */
   observeCommand(agentId: string, name: string, input: string): boolean {
     if (name !== 'goal') return this.isHeld(agentId)

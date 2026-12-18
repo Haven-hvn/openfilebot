@@ -47,6 +47,37 @@ describe('snapshot', () => {
     expect(explorerUrl('filecoin', 'tx', '0xdef')).toBe('https://filfox.info/en/message/0xdef')
     expect(explorerUrl(314, 'address', '0x123')).toBe('https://filfox.info/en/address/0x123')
   })
+
+  it('resolves identity explorer URL with explicit chain or sepolia fallback', () => {
+    const snapFallback = buildSnapshot([], {
+      ...EMPTY_LIVE,
+      identity: { agentId: '42', tx: '0xdeadbeef', owner: '0x1111111111111111111111111111111111111111', tokenUri: 'ipfs://bafy123/card.json' },
+    })
+    expect(snapFallback['identity']).toMatchObject({
+      chain: 'sepolia',
+      explorer: 'https://sepolia.etherscan.io/tx/0xdeadbeef',
+      tokenGateway: 'https://ipfs.io/ipfs/bafy123/card.json',
+    })
+    expect(snapFallback['network']).toBe('testnet')
+
+    const snapExplicit = buildSnapshot([], {
+      ...EMPTY_LIVE,
+      identity: { agentId: '7', chain: 'base', tx: '0xfeed' },
+    })
+    expect(snapExplicit['identity']).toMatchObject({
+      chain: 'base',
+      explorer: 'https://basescan.org/tx/0xfeed',
+    })
+    expect(snapExplicit['network']).toBe('mainnet')
+  })
+
+  it('propagates probeErrors into snapshot', () => {
+    const snap = buildSnapshot([], {
+      ...EMPTY_LIVE,
+      probeErrors: [{ source: 'supervisorctl', message: 'ENOENT' }],
+    })
+    expect(snap['probeErrors']).toEqual([{ source: 'supervisorctl', message: 'ENOENT' }])
+  })
 })
 
 describe('goal + todo live views', () => {

@@ -10,7 +10,7 @@ export const page = `<!doctype html>
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
-<title>dsh-haven web3 agent — observatory</title>
+<title>OpenFileBot Fleet — trust &amp; proof control room</title>
 <link rel="preconnect" href="https://fonts.googleapis.com">
 <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
 <link href="https://fonts.googleapis.com/css2?family=Geist:wght@400;500;600&family=Geist+Mono:wght@400;500&display=swap" rel="stylesheet">
@@ -31,6 +31,12 @@ export const page = `<!doctype html>
   --seal-text: #b71d00;
   --seal-wash: rgba(214, 52, 17, .085);
   --seal-edge: rgba(214, 52, 17, .34);
+  --ok: #009a4d;
+  --ok-wash: rgba(0, 154, 77, .09);
+  --ok-edge: rgba(0, 154, 77, .35);
+  --amber: #b45309;
+  --amber-wash: rgba(180, 83, 9, .09);
+  --amber-edge: rgba(180, 83, 9, .35);
   --line: rgba(17, 20, 26, .145);
   --line-soft: rgba(17, 20, 26, .07);
   --line-strong: rgba(17, 20, 26, .62);
@@ -54,25 +60,34 @@ body {
 }
 .masthead {
   position: sticky; top: 0; z-index: 100;
-  background: rgba(249, 246, 241, .85);
+  background: rgba(249, 246, 241, .88);
   backdrop-filter: blur(24px) saturate(1.6);
   -webkit-backdrop-filter: blur(24px) saturate(1.6);
   border-bottom: 1px solid var(--line);
 }
 .mast-inner {
-  max-width: 1200px; margin: 0 auto; padding: 15px 24px;
-  display: flex; align-items: center; gap: 18px;
+  max-width: 1200px; margin: 0 auto; padding: 14px 24px;
+  display: flex; align-items: center; gap: 14px; flex-wrap: wrap;
 }
 .wordmark { font-size: 17px; font-weight: 600; letter-spacing: -.03em; white-space: nowrap; }
 .wordmark.small { font-size: 13px; }
 .vrule { width: 1px; height: 18px; background: var(--line-strong); flex: none; }
 .descriptor {
-  font-family: var(--mono); font-size: 10px; letter-spacing: .18em;
+  font-family: var(--mono); font-size: 10px; letter-spacing: .16em;
   color: var(--fg5); text-transform: uppercase; white-space: nowrap;
 }
-.mast-right { margin-left: auto; display: flex; align-items: center; gap: 16px; }
+.mast-right { margin-left: auto; display: flex; align-items: center; gap: 10px; flex-wrap: wrap; }
+.badge {
+  display: inline-flex; align-items: center;
+  font-family: var(--mono); font-size: 9.5px; letter-spacing: .15em;
+  padding: 5px 9px; text-transform: uppercase; white-space: nowrap;
+  border: 1px solid var(--line); background: var(--surface-deep); color: var(--fg3);
+}
+.badge.testnet { color: var(--amber); background: var(--amber-wash); border-color: var(--amber-edge); font-weight: 500; }
+.badge.mainnet { color: var(--ok); background: var(--ok-wash); border-color: var(--ok-edge); font-weight: 500; }
+.badge.mixed { color: var(--amber); background: var(--amber-wash); border-color: var(--amber-edge); }
 .xmtp {
-  display: flex; align-items: center;
+  display: inline-flex; align-items: center;
   font-family: var(--mono); font-size: 10px; letter-spacing: .14em;
   color: var(--fg4); text-transform: uppercase; white-space: nowrap;
   cursor: default;
@@ -87,21 +102,20 @@ body {
 .chips button {
   font-family: var(--mono); font-size: 10px; letter-spacing: .14em;
   background: transparent; border: 0; border-left: 1px solid var(--line);
-  color: var(--fg3); padding: 7px 14px; cursor: pointer; text-transform: uppercase;
+  color: var(--fg3); padding: 6px 12px; cursor: pointer; text-transform: uppercase;
 }
 .chips button:first-child { border-left: 0; }
 .chips button:hover { background: var(--seal-wash); color: var(--seal-text); }
 .chips button.active { background: var(--seal); color: #14100c; font-weight: 500; }
-main { max-width: 1200px; margin: 0 auto; padding: 40px 24px 72px; }
-.act { border-top: 1px solid var(--line-strong); padding: 26px 0 34px; }
-.act:first-child { border-top: 0; padding-top: 0; }
-.act.crop { position: relative; }
-.act.crop::before, .act.crop::after {
-  content: ''; position: absolute; width: 9px; height: 9px;
-  border: 1px solid var(--ink); opacity: .4;
+main { max-width: 1200px; margin: 0 auto; padding: 28px 24px 72px; }
+.probe-banner {
+  margin-bottom: 24px; padding: 12px 16px;
+  border: 1px solid var(--seal-edge); border-left: 3px solid var(--ember);
+  background: var(--seal-wash); color: var(--seal-text);
+  font-family: var(--mono); font-size: 11px; line-height: 1.5;
 }
-.act.crop::before { top: -4px; left: -4px; border-right: 0; border-bottom: 0; }
-.act.crop::after { bottom: 14px; right: -4px; border-left: 0; border-top: 0; }
+.probe-banner strong { text-transform: uppercase; letter-spacing: .12em; }
+.probe-list { margin: 6px 0 0; padding-left: 18px; color: var(--fg2); }
 .section-head {
   display: flex; align-items: baseline; gap: 14px;
   margin-bottom: 14px; padding-bottom: 10px;
@@ -116,6 +130,83 @@ main { max-width: 1200px; margin: 0 auto; padding: 40px 24px 72px; }
   margin-left: auto; font-family: var(--mono); font-size: 10px;
   letter-spacing: .12em; color: var(--fg5); text-transform: uppercase;
 }
+.overview-block { margin-bottom: 32px; }
+.fleet-grid {
+  display: grid; gap: 14px;
+  grid-template-columns: repeat(auto-fit, minmax(220px, 1fr));
+}
+.bot-card {
+  border: 1px solid var(--line); background: var(--surface-raised);
+  padding: 16px; display: flex; flex-direction: column; gap: 10px;
+  transition: border-color .16s ease;
+}
+.bot-card:hover { border-color: var(--line-strong); }
+.bot-card-head {
+  display: flex; align-items: center; justify-content: space-between; gap: 8px;
+  border-bottom: 1px solid var(--line-soft); padding-bottom: 8px;
+}
+.bot-name { font-size: 15px; font-weight: 600; letter-spacing: -.02em; }
+.bot-domain { font-family: var(--mono); font-size: 10px; color: var(--fg5); text-transform: uppercase; letter-spacing: .1em; }
+.bot-status { font-family: var(--mono); font-size: 10px; text-transform: uppercase; letter-spacing: .08em; display: inline-flex; align-items: center; }
+.bot-metric { font-family: var(--mono); font-size: 15px; font-weight: 500; font-variant-numeric: tabular-nums; color: var(--ink); }
+.bot-sub { font-family: var(--mono); font-size: 10.5px; color: var(--fg4); }
+.bot-row { display: flex; align-items: center; justify-content: space-between; gap: 8px; font-size: 12px; color: var(--fg2); }
+.bot-task { font-size: 12px; color: var(--fg3); line-height: 1.4; min-height: 1.4em; overflow: hidden; text-overflow: ellipsis; display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; }
+.fund-cue {
+  font-family: var(--mono); font-size: 10px; color: var(--amber);
+  background: var(--amber-wash); border: 1px solid var(--amber-edge);
+  padding: 4px 7px; letter-spacing: .03em;
+}
+.copy-btn {
+  font-family: var(--mono); font-size: 10px; color: var(--fg3);
+  background: var(--surface-deep); border: 1px solid var(--line);
+  padding: 2px 7px; cursor: pointer; white-space: nowrap;
+}
+.copy-btn:hover { border-color: var(--line-strong); color: var(--ink); }
+.proof-grid {
+  display: grid; gap: 14px;
+  grid-template-columns: repeat(auto-fit, minmax(300px, 1fr));
+}
+.proof-card {
+  border: 1px solid var(--line-strong); background: var(--surface-raised);
+  padding: 16px 18px; display: flex; flex-direction: column; gap: 8px;
+}
+.proof-label {
+  font-family: var(--mono); font-size: 10px; letter-spacing: .14em;
+  text-transform: uppercase; color: var(--seal-text); font-weight: 500;
+}
+.proof-kv {
+  display: flex; align-items: baseline; justify-content: space-between; gap: 12px;
+  font-size: 12.5px; border-bottom: 1px solid var(--line-soft); padding-bottom: 5px;
+}
+.proof-kv:last-child { border-bottom: 0; padding-bottom: 0; }
+.proof-k { font-family: var(--mono); font-size: 10.5px; color: var(--fg5); text-transform: uppercase; }
+.proof-v { font-family: var(--mono); font-size: 12px; color: var(--ink); text-align: right; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; max-width: 68%; }
+.audit-drawer {
+  border-top: 1px solid var(--line-strong); margin-top: 18px; padding-top: 18px;
+}
+.audit-drawer > summary {
+  cursor: pointer; list-style: none;
+  display: flex; align-items: center; gap: 12px;
+  font-family: var(--mono); font-size: 12px; font-weight: 500;
+  letter-spacing: .14em; text-transform: uppercase;
+  padding: 12px 16px; background: var(--surface-deep); border: 1px solid var(--line);
+  color: var(--fg2);
+}
+.audit-drawer > summary:hover { border-color: var(--line-strong); color: var(--ink); }
+.audit-drawer > summary::before { content: '▸'; font-size: 12px; color: var(--seal-text); }
+.audit-drawer[open] > summary::before { content: '▾'; }
+.audit-drawer > summary .section-meta { margin-left: auto; }
+.audit-body { padding-top: 24px; }
+.act { border-top: 1px solid var(--line-strong); padding: 26px 0 34px; }
+.act:first-child { border-top: 0; padding-top: 0; }
+.act.crop { position: relative; }
+.act.crop::before, .act.crop::after {
+  content: ''; position: absolute; width: 9px; height: 9px;
+  border: 1px solid var(--ink); opacity: .4;
+}
+.act.crop::before { top: -4px; left: -4px; border-right: 0; border-bottom: 0; }
+.act.crop::after { bottom: 14px; right: -4px; border-left: 0; border-top: 0; }
 .grid-frame {
   border: 1px solid var(--line); background: var(--surface-raised);
   overflow-x: auto;
@@ -146,11 +237,12 @@ tr:hover td { background: var(--seal-wash); }
   white-space: nowrap; display: inline-block; vertical-align: bottom;
 }
 .pip {
-  display: inline-block; width: 7px; height: 7px; margin-right: 8px;
+  display: inline-block; width: 7px; height: 7px; margin-right: 7px;
   vertical-align: middle; position: relative; background: var(--fg5); flex: none;
 }
-.pip.up { background: #009a4d; }
+.pip.up { background: var(--ok); }
 .pip.down { background: var(--ember); }
+.pip.warn { background: var(--amber); }
 .pip::after {
   content: ''; position: absolute; inset: -3px; background: inherit;
   animation: breathe 2.6s ease-in-out infinite;
@@ -176,7 +268,7 @@ a.link-rule {
 a.link-rule:hover { background-size: 100% 1px; }
 .empty {
   font-family: var(--mono); font-size: 11px; letter-spacing: .15em;
-  color: var(--fg5); padding: 30px; text-align: center;
+  color: var(--fg5); padding: 24px; text-align: center;
   background: var(--surface-raised); border: 1px dashed var(--line);
   text-transform: uppercase;
 }
@@ -202,7 +294,7 @@ footer { border-top: 1px solid var(--line-strong); background: var(--surface-dee
 @media (max-width: 760px) {
   .descriptor, .seal-mark { display: none; }
   .mast-inner { padding: 12px 16px; }
-  main { padding: 28px 16px 56px; }
+  main { padding: 20px 16px 56px; }
 }
 </style>
 </head>
@@ -210,11 +302,13 @@ footer { border-top: 1px solid var(--line-strong); background: var(--surface-dee
 <div class="grain" aria-hidden="true"></div>
 <header class="masthead">
   <div class="mast-inner">
-    <span class="wordmark">dsh-haven web3 agent</span>
+    <span class="wordmark">OpenFileBot Fleet</span>
     <span class="vrule"></span>
-    <span class="descriptor">agent observatory</span>
+    <span class="descriptor">fleet trust &amp; proof</span>
     <div class="mast-right">
-      <span class="xmtp" id="xmtp-ind" title="xmtp state"><span class="pip"></span><span id="xmtp-label">xmtp</span></span>
+      <span class="badge testnet" id="network-badge">TESTNET</span>
+      <span class="xmtp" id="runtime-ind" title="runtime posture"><span class="pip up"></span><span id="runtime-label">MAUSBOT ACTIVE</span></span>
+      <span class="xmtp" id="xmtp-ind" title="xmtp state" style="display:none"><span class="pip"></span><span id="xmtp-label">xmtp</span></span>
       <span class="seal-mark">read-only · redacted</span>
       <nav class="chips" id="domains" aria-label="domain" style="display:none"></nav>
       <nav class="chips" id="since" aria-label="window">
@@ -228,26 +322,45 @@ footer { border-top: 1px solid var(--line-strong); background: var(--surface-dee
 <main id="root"></main>
 <footer>
   <div class="foot-inner">
-    <span class="wordmark small">dsh-haven web3 agent</span>
+    <span class="wordmark small">OpenFileBot Fleet</span>
     <span class="foot-tag">arkiv · icp · evm · filecoin — no private backend</span>
     <span class="foot-tag dim">redacted at source · no keys · no prompts</span>
     <span id="generated"></span>
   </div>
 </footer>
 <script>
-const PANELS = ['fleet', 'status', 'goals', 'todos', 'downloads', 'treasury', 'balances', 'burn', 'tokens', 'revenue', 'launches', 'catalog']
+const PANELS = ['identity', 'fleet', 'status', 'goals', 'todos', 'downloads', 'treasury', 'balances', 'burn', 'tokens', 'revenue', 'launches', 'catalog']
 const CHARTED = ['balances', 'burn', 'tokens', 'revenue']
 const MONEY = ['usd', 'totalValueUsd', 'dailyBurnUsd', 'seedUsd', 'price', 'roi']
 const BYTES = ['bytesLeft', 'speed']
 const TIMES = ['ts', 'expiresAt']
 const DOWN = /stop|exit|fatal|fail|error|backoff|unknown|disconnected|depleted|unfunded/i
 const UP = /run|active|connect|download|seed|ok|start|healthy|done|complete|funded/i
+const BOT_NAMES = {
+  music: 'Harold',
+  movies: 'Criterion',
+  tv: 'Showrunner',
+  games: 'Romulus',
+  stepmania: 'Stepper',
+}
 let since = '7d'
 let selectedDomain = 'all'
+let currentNetwork = 'testnet'
 let charts = []
 
-function fmtMoney(v) {
-  return '$' + Number(v).toLocaleString('en-US', { minimumFractionDigits: 2, maximumFractionDigits: 2 })
+function botDisplayName(domain) {
+  const key = String(domain || '').toLowerCase()
+  if (BOT_NAMES[key]) return BOT_NAMES[key]
+  if (!key) return 'OpenFileBot'
+  return key.charAt(0).toUpperCase() + key.slice(1)
+}
+function fmtMoney(v, network) {
+  const n = Number(v)
+  if (!isFinite(n)) return '0'
+  if (network === 'mainnet') {
+    return '$' + n.toLocaleString('en-US', { minimumFractionDigits: 2, maximumFractionDigits: 2 })
+  }
+  return n.toLocaleString('en-US', { minimumFractionDigits: 2, maximumFractionDigits: 2 }) + ' units (testnet)'
 }
 function fmtBytes(v) {
   const n = Number(v)
@@ -267,18 +380,274 @@ function isAddr(v) {
 function shortAddr(v) {
   return v.slice(0, 6) + '…' + v.slice(-4)
 }
+function makeCopyButton(value, label) {
+  const btn = document.createElement('button')
+  btn.type = 'button'
+  btn.className = 'copy-btn'
+  btn.textContent = label || 'copy'
+  btn.title = value
+  btn.addEventListener('click', async () => {
+    try {
+      await navigator.clipboard.writeText(value)
+      btn.textContent = 'copied'
+      setTimeout(() => { btn.textContent = label || 'copy' }, 1400)
+    } catch {
+      btn.textContent = 'press ctrl+c'
+    }
+  })
+  return btn
+}
+function makeLink(href, label) {
+  const a = document.createElement('a')
+  a.className = 'link-rule'
+  a.href = href
+  a.target = '_blank'
+  a.rel = 'noopener'
+  a.textContent = label || '↗ open'
+  a.title = href
+  return a
+}
+
+function renderProbeBanner(errors) {
+  if (!Array.isArray(errors) || errors.length === 0) return null
+  const banner = document.createElement('div')
+  banner.className = 'probe-banner'
+  banner.id = 'probe-errors'
+  const title = document.createElement('strong')
+  title.textContent = 'Probe errors detected (' + errors.length + ')'
+  banner.append(title)
+  const list = document.createElement('ul')
+  list.className = 'probe-list'
+  for (const err of errors) {
+    const li = document.createElement('li')
+    const prefix = err.domain ? '[' + err.domain + '] ' : ''
+    li.textContent = prefix + String(err.source || 'probe') + ': ' + String(err.message || 'failed')
+    list.append(li)
+  }
+  banner.append(list)
+  return banner
+}
+
+function renderFleetCards(snap) {
+  const wrap = document.createElement('section')
+  wrap.className = 'overview-block'
+  wrap.id = 'fleet-cards'
+  const head = document.createElement('div')
+  head.className = 'section-head'
+  const folio = document.createElement('span')
+  folio.className = 'folio'
+  folio.textContent = 'A'
+  const h2 = document.createElement('h2')
+  h2.textContent = 'Fleet Overview'
+  const fleet = Array.isArray(snap.fleet) ? snap.fleet : []
+  const meta = document.createElement('span')
+  meta.className = 'section-meta'
+  meta.textContent = fleet.length > 0 ? fleet.length + ' specialists' : 'single-bot view'
+  head.append(folio, h2, meta)
+  wrap.append(head)
+
+  const grid = document.createElement('div')
+  grid.className = 'fleet-grid'
+
+  const items = fleet.length > 0 ? fleet : [{
+    domain: 'default',
+    treasuryState: snap.treasury && snap.treasury.state ? snap.treasury.state : 'unfunded',
+    totalValueUsd: snap.treasury && typeof snap.treasury.totalValueUsd === 'number' ? snap.treasury.totalValueUsd : 0,
+    runwayDays: snap.treasury && typeof snap.treasury.runwayDays === 'number' ? snap.treasury.runwayDays : 0,
+    catalogCount: Array.isArray(snap.catalog) ? snap.catalog.length : 0,
+    activeGoals: Array.isArray(snap.goals) ? snap.goals.filter(g => g.phase && g.phase !== 'cleared' && g.phase !== 'completed').length : 0,
+    address: snap.identity && snap.identity.owner ? snap.identity.owner : (Array.isArray(snap.balances) && snap.balances[0] ? snap.balances[0].address : undefined),
+    balanceSummary: Array.isArray(snap.balances) && snap.balances[0] && snap.balances[0].token ? (snap.balances[0].amount + ' ' + snap.balances[0].token) : undefined,
+    activeTask: Array.isArray(snap.todos) && snap.todos[0] && snap.todos[0].activeTask ? snap.todos[0].activeTask : (Array.isArray(snap.goals) && snap.goals[0] ? snap.goals[0].objective : undefined),
+    latestReceiptUrl: (snap.identity && snap.identity.explorer) || (Array.isArray(snap.catalog) && snap.catalog[0] ? snap.catalog[0].explorer : undefined),
+  }]
+
+  for (const bot of items) {
+    const card = document.createElement('article')
+    card.className = 'bot-card'
+
+    const cHead = document.createElement('div')
+    cHead.className = 'bot-card-head'
+    const titleBox = document.createElement('div')
+    const name = document.createElement('div')
+    name.className = 'bot-name'
+    name.textContent = botDisplayName(bot.domain)
+    const dom = document.createElement('div')
+    dom.className = 'bot-domain'
+    dom.textContent = bot.domain
+    titleBox.append(name, dom)
+
+    const st = String(bot.treasuryState || 'unfunded')
+    const status = document.createElement('span')
+    status.className = 'bot-status'
+    const pip = document.createElement('span')
+    pip.className = 'pip ' + (DOWN.test(st) ? 'down' : UP.test(st) ? 'up' : 'warn')
+    status.append(pip, document.createTextNode(st))
+    cHead.append(titleBox, status)
+    card.append(cHead)
+
+    const metric = document.createElement('div')
+    metric.className = 'bot-metric'
+    if (bot.balanceSummary) {
+      metric.textContent = bot.balanceSummary
+    } else if (typeof bot.totalValueUsd === 'number' && bot.totalValueUsd > 0) {
+      metric.textContent = fmtMoney(bot.totalValueUsd, currentNetwork)
+    } else {
+      metric.textContent = currentNetwork === 'mainnet' ? '$0.00' : '0 units (testnet)'
+    }
+    card.append(metric)
+
+    const addr = bot.address || bot.owner
+    const addrRow = document.createElement('div')
+    addrRow.className = 'bot-row'
+    if (addr) {
+      const addrSpan = document.createElement('span')
+      addrSpan.className = 'mono'
+      addrSpan.textContent = isAddr(addr) ? shortAddr(addr) : String(addr).slice(0, 14) + '…'
+      addrSpan.title = addr
+      addrRow.append(addrSpan, makeCopyButton(addr, 'copy'))
+    } else {
+      const none = document.createElement('span')
+      none.className = 'bot-sub'
+      none.textContent = 'wallet pending'
+      addrRow.append(none)
+    }
+    card.append(addrRow)
+
+    if (/unfunded|depleted/i.test(st)) {
+      const cue = document.createElement('div')
+      cue.className = 'fund-cue'
+      cue.textContent = 'Unfunded — run haven-fund to top up'
+      card.append(cue)
+    }
+
+    const task = document.createElement('div')
+    task.className = 'bot-task'
+    task.textContent = bot.activeTask || (bot.activeGoals > 0 ? bot.activeGoals + ' active goal(s)' : 'Idle — no active goal')
+    card.append(task)
+
+    const foot = document.createElement('div')
+    foot.className = 'bot-row'
+    const cat = document.createElement('span')
+    cat.className = 'bot-sub'
+    cat.textContent = (bot.catalogCount || 0) + ' pinned'
+    foot.append(cat)
+    if (bot.latestReceiptUrl && String(bot.latestReceiptUrl).startsWith('http')) {
+      foot.append(makeLink(bot.latestReceiptUrl, '↗ receipt'))
+    }
+    card.append(foot)
+
+    grid.append(card)
+  }
+
+  wrap.append(grid)
+  return wrap
+}
+
+function renderProofStrip(snap) {
+  const wrap = document.createElement('section')
+  wrap.className = 'overview-block'
+  wrap.id = 'proof-strip'
+  const head = document.createElement('div')
+  head.className = 'section-head'
+  const folio = document.createElement('span')
+  folio.className = 'folio'
+  folio.textContent = 'B'
+  const h2 = document.createElement('h2')
+  h2.textContent = 'Verifiable Proofs & Receipts'
+  head.append(folio, h2)
+  wrap.append(head)
+
+  const grid = document.createElement('div')
+  grid.className = 'proof-grid'
+
+  const idCard = document.createElement('div')
+  idCard.className = 'proof-card'
+  const idLabel = document.createElement('div')
+  idLabel.className = 'proof-label'
+  idLabel.textContent = 'ERC-8004 Identity'
+  idCard.append(idLabel)
+  if (snap.identity) {
+    const id = snap.identity
+    const rows = [
+      ['Agent ID', id.agentId || '—'],
+      ['Chain', id.chain || 'sepolia'],
+      ['Owner', id.owner ? (isAddr(id.owner) ? shortAddr(id.owner) : id.owner) : '—'],
+    ]
+    for (const [k, v] of rows) {
+      const kv = document.createElement('div')
+      kv.className = 'proof-kv'
+      const ks = document.createElement('span')
+      ks.className = 'proof-k'
+      ks.textContent = k
+      const vs = document.createElement('span')
+      vs.className = 'proof-v'
+      vs.textContent = String(v)
+      kv.append(ks, vs)
+      idCard.append(kv)
+    }
+    const links = document.createElement('div')
+    links.className = 'bot-row'
+    if (id.explorer && String(id.explorer).startsWith('http')) {
+      links.append(makeLink(id.explorer, '↗ identity tx'))
+    }
+    if (id.tokenGateway && String(id.tokenGateway).startsWith('http')) {
+      links.append(makeLink(id.tokenGateway, '↗ agent card'))
+    }
+    if (id.owner) links.append(makeCopyButton(id.owner, 'copy owner'))
+    idCard.append(links)
+  } else {
+    const empty = document.createElement('div')
+    empty.className = 'bot-sub'
+    empty.textContent = 'No ERC-8004 identity registration recorded yet.'
+    idCard.append(empty)
+  }
+  grid.append(idCard)
+
+  const recCard = document.createElement('div')
+  recCard.className = 'proof-card'
+  const recLabel = document.createElement('div')
+  recLabel.className = 'proof-label'
+  recLabel.textContent = 'Filecoin & Arkiv Release Receipts'
+  recCard.append(recLabel)
+  const receipts = []
+  if (Array.isArray(snap.launches)) {
+    for (const r of snap.launches.slice(0, 3)) {
+      if (r.explorer) receipts.push({ label: (r.symbol || 'launch') + (r.chain ? ' · ' + r.chain : ''), href: r.explorer })
+    }
+  }
+  if (Array.isArray(snap.catalog)) {
+    for (const c of snap.catalog.slice(0, 4)) {
+      const href = c.explorer || (c.cid ? 'https://ipfs.io/ipfs/' + c.cid : null)
+      if (href) receipts.push({ label: (c.domain ? c.domain + ' · ' : '') + String(c.cid).slice(0, 12) + '…', href })
+    }
+  }
+  if (receipts.length === 0) {
+    const empty = document.createElement('div')
+    empty.className = 'bot-sub'
+    empty.textContent = 'No pinned Filecoin or Arkiv receipts in this window yet.'
+    recCard.append(empty)
+  } else {
+    for (const item of receipts) {
+      const kv = document.createElement('div')
+      kv.className = 'proof-kv'
+      const ks = document.createElement('span')
+      ks.className = 'proof-k'
+      ks.textContent = item.label
+      kv.append(ks, makeLink(item.href, '↗ verify'))
+      recCard.append(kv)
+    }
+  }
+  grid.append(recCard)
+
+  wrap.append(grid)
+  return wrap
+}
 
 function cell(td, key, value) {
   if (value == null || value === '') return
-  if (key === 'explorer' && String(value).startsWith('http')) {
-    const a = document.createElement('a')
-    a.className = 'link-rule'
-    a.href = value
-    a.target = '_blank'
-    a.rel = 'noopener'
-    a.textContent = '↗ open'
-    a.title = String(value)
-    td.append(a)
+  if ((key === 'explorer' || key === 'tokenGateway' || key === 'latestReceiptUrl') && String(value).startsWith('http')) {
+    td.append(makeLink(String(value), '↗ open'))
     return
   }
   if (key === 'state') {
@@ -307,7 +676,7 @@ function cell(td, key, value) {
   }
   if (MONEY.includes(key) && typeof value === 'number') {
     td.className = td.className + ' num'
-    td.textContent = fmtMoney(value)
+    td.textContent = fmtMoney(value, currentNetwork)
     return
   }
   if (BYTES.includes(key) && typeof value === 'number') {
@@ -381,6 +750,7 @@ function table(rows) {
 function chart(name, rows) {
   const frame = document.createElement('div')
   frame.className = 'chart-frame'
+  if (typeof Chart === 'undefined') return frame
   const canvas = document.createElement('canvas')
   frame.append(canvas)
   const labels = rows.map(row => fmtTime(row.ts || 0).slice(5))
@@ -442,8 +812,8 @@ function chart(name, rows) {
 function section(index, name, rows) {
   const sec = document.createElement('section')
   let cls = 'act'
-  if (name === 'status') cls += ' key'
-  if (name === 'status' || name === 'treasury') cls += ' crop'
+  if (name === 'status' || name === 'identity') cls += ' key'
+  if (name === 'status' || name === 'treasury' || name === 'identity') cls += ' crop'
   sec.className = cls
 
   const head = document.createElement('div')
@@ -452,14 +822,14 @@ function section(index, name, rows) {
   folio.className = 'folio'
   folio.textContent = String(index + 1).padStart(2, '0')
   const h2 = document.createElement('h2')
-  h2.textContent = name === 'fleet' ? 'Specialist Domains' : name === 'goals' ? 'Autonomous Goals' : name === 'todos' ? 'Todo stages' : name
+  h2.textContent = name === 'identity' ? 'ERC-8004 Identity' : name === 'fleet' ? 'Specialist Domains' : name === 'goals' ? 'Autonomous Goals' : name === 'todos' ? 'Todo stages' : name
   const meta = document.createElement('span')
   meta.className = 'section-meta'
   meta.textContent = rows.length + (rows.length === 1 ? ' row' : ' rows')
   head.append(folio, h2, meta)
   sec.append(head)
   sec.append(table(rows))
-  if (CHARTED.includes(name) && rows.length) sec.append(chart(name, rows))
+  if (CHARTED.includes(name) && rows.length && typeof Chart !== 'undefined') sec.append(chart(name, rows))
   return sec
 }
 
@@ -483,24 +853,68 @@ function renderDomainChips(domains) {
   }
 }
 
+function updateHeaderPosture(snap) {
+  currentNetwork = snap.network === 'mainnet' ? 'mainnet' : snap.network === 'mixed' ? 'mixed' : 'testnet'
+  const netBadge = document.getElementById('network-badge')
+  netBadge.className = 'badge ' + currentNetwork
+  netBadge.textContent = currentNetwork.toUpperCase()
+
+  const rt = document.getElementById('runtime-ind')
+  const rtLabel = document.getElementById('runtime-label')
+  const hasDown = Array.isArray(snap.status) && snap.status.some(r => DOWN.test(String(r.state || '')))
+  rt.querySelector('.pip').className = 'pip ' + (hasDown ? 'down' : 'up')
+  rtLabel.textContent = hasDown ? 'DEGRADED' : 'MAUSBOT ACTIVE'
+
+  const x = document.getElementById('xmtp-ind')
+  const st = snap.xmtp && snap.xmtp.status ? String(snap.xmtp.status) : ''
+  if (st) {
+    x.style.display = 'inline-flex'
+    rt.style.display = 'none'
+    x.querySelector('.pip').className = 'pip ' + (DOWN.test(st) ? 'down' : UP.test(st) ? 'up' : '')
+    document.getElementById('xmtp-label').textContent = 'xmtp · ' + st
+    x.title = snap.xmtp.reason ? snap.xmtp.reason : 'xmtp status'
+  } else {
+    x.style.display = 'none'
+    rt.style.display = 'inline-flex'
+  }
+}
+
 async function load() {
   const q = '/snapshot?since=' + encodeURIComponent(since) + (selectedDomain !== 'all' ? '&domain=' + encodeURIComponent(selectedDomain) : '')
   const snap = await (await fetch(q)).json()
+  updateHeaderPosture(snap)
   renderDomainChips(snap.domains || [])
   for (const c of charts) c.destroy()
   charts = []
   const root = document.getElementById('root')
   root.replaceChildren()
+
+  const banner = renderProbeBanner(snap.probeErrors)
+  if (banner) root.append(banner)
+
+  root.append(renderFleetCards(snap))
+  root.append(renderProofStrip(snap))
+
+  const drawer = document.createElement('details')
+  drawer.className = 'audit-drawer'
+  const summary = document.createElement('summary')
+  summary.textContent = 'Raw Audit Ledger & Runtime Tables'
+  const count = document.createElement('span')
+  count.className = 'section-meta'
+  count.textContent = PANELS.length + ' panels'
+  summary.append(count)
+  drawer.append(summary)
+
+  const body = document.createElement('div')
+  body.className = 'audit-body'
   PANELS.forEach((name, i) => {
     if (name === 'fleet' && (!Array.isArray(snap.fleet) || snap.fleet.length === 0)) return
     const rows = Array.isArray(snap[name]) ? snap[name] : snap[name] ? [snap[name]] : []
-    root.append(section(i, name, rows))
+    body.append(section(i, name, rows))
   })
-  const x = document.getElementById('xmtp-ind')
-  const st = snap.xmtp && snap.xmtp.status ? String(snap.xmtp.status) : ''
-  x.querySelector('.pip').className = 'pip ' + (st ? (DOWN.test(st) ? 'down' : UP.test(st) ? 'up' : '') : 'down')
-  document.getElementById('xmtp-label').textContent = st ? 'xmtp · ' + st : 'xmtp offline'
-  x.title = snap.xmtp && snap.xmtp.reason ? snap.xmtp.reason : 'no xmtp state reported'
+  drawer.append(body)
+  root.append(drawer)
+
   document.getElementById('generated').textContent = 'generated ' + fmtTime(snap.generatedAt)
 }
 

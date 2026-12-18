@@ -24,7 +24,7 @@ export const Config: z<Config> = z.object({
   domain: z.string(),
   pollMs: z.number().default(15_000),
   qbittorrentUrl: z.string().default('http://127.0.0.1:8080'),
-  transmissionUrl: z.string().default('http://127.0.0.1:9091'),
+  transmissionUrl: z.string(),
   prowlarrUrl: z.string().default('http://127.0.0.1:9696'),
   supervisorSock: z.string().default('/data/supervisor.sock'),
   downloadStore: z.string().default('/data/downloads/downloads.json'),
@@ -174,6 +174,11 @@ export function apply(ctx: Context, config: Config): void {
       tokenUri: typeof payload['tokenUri'] === 'string' ? payload['tokenUri'] : undefined,
       tx: typeof payload['txHash'] === 'string' ? payload['txHash'] : undefined,
       owner: typeof payload['owner'] === 'string' ? payload['owner'] : undefined,
+      chain: typeof payload['chain'] === 'string' || typeof payload['chain'] === 'number'
+        ? String(payload['chain'])
+        : typeof payload['chainId'] === 'string' || typeof payload['chainId'] === 'number'
+          ? String(payload['chainId'])
+          : 'sepolia',
     }
   })
 
@@ -205,11 +210,15 @@ export function apply(ctx: Context, config: Config): void {
   const tick = () => {
     void refreshLive({
       qbittorrentUrl: config.qbittorrentUrl ?? 'http://127.0.0.1:8080',
-      transmissionUrl: config.transmissionUrl ?? 'http://127.0.0.1:9091',
+      transmissionUrl: config.transmissionUrl?.trim() || undefined,
       prowlarrUrl: config.prowlarrUrl ?? 'http://127.0.0.1:9696',
       supervisorSock: config.supervisorSock ?? '/data/supervisor.sock',
       downloadStore: config.downloadStore ?? '/data/downloads/downloads.json',
-    }, [...catalog.values()], treasury, identity, xmtp, [...goals.values()], [...todos.values()]).then(live => store.writeLive(live)).catch(() => undefined)
+    }, [...catalog.values()], treasury, identity, xmtp, [...goals.values()], [...todos.values()])
+      .then(live => store.writeLive(live))
+      .catch(err => {
+        console.error('[observatory] failed to refresh/write live snapshot:', err instanceof Error ? err.message : String(err))
+      })
   }
   tick()
   const timer = setInterval(tick, config.pollMs ?? 15_000)

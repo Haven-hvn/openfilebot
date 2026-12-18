@@ -1,56 +1,71 @@
 import { execFile } from 'node:child_process'
 import { readFile } from 'node:fs/promises'
 import { promisify } from 'node:util'
-import type { CatalogRow, DownloadRow, LiveFile, StatusRow, TreasuryPill } from './snapshot.ts'
+import type { CatalogRow, DownloadRow, LiveFile, ProbeError, StatusRow, TreasuryPill } from './snapshot.ts'
 
 const exec = promisify(execFile)
 
 export interface LiveConfig {
   qbittorrentUrl: string
-  transmissionUrl: string
+  transmissionUrl?: string
   prowlarrUrl: string
   supervisorSock: string
   downloadStore: string
 }
 
+function errMsg(err: unknown): string {
+  if (err instanceof Error) return err.message
+  return String(err)
+}
+
 export async function refreshLive(config: LiveConfig, catalog: CatalogRow[], treasury: TreasuryPill | null, identity: LiveFile['identity'], xmtp: LiveFile['xmtp'], goals: LiveFile['goals'] = [], todos: LiveFile['todos'] = []): Promise<LiveFile> {
-  const [status, qbit, transmission, acquire, prowlarr] = await Promise.all([
+  const txUrl = config.transmissionUrl?.trim() || undefined
+  const [statusResult, qbit, transmission, acquireResult, prowlarr] = await Promise.all([
     supervisorStatus(config.supervisorSock),
     qbitDownloads(config.qbittorrentUrl),
-    transmissionDownloads(config.transmissionUrl),
+    txUrl ? transmissionDownloads(txUrl) : Promise.resolve(null),
     downloadRecords(config.downloadStore),
     ping(config.prowlarrUrl, '/ping'),
   ])
-  const programs = status.filter(row => row.program !== 'prowlarr')
+  const probeErrors: ProbeError[] = []
+  if (statusResult.error) probeErrors.push(statusResult.error)
+  if (acquireResult.error) probeErrors.push(acquireResult.error)
+  const programs = statusResult.rows.filter(row => row.program !== 'prowlarr')
   programs.push({ program: 'prowlarr', state: prowlarr ? 'RUNNING' : 'DOWN' })
   if (!programs.some(row => row.program === 'qbittorrent')) {
     programs.push({ program: 'qbittorrent', state: qbit.up ? 'RUNNING' : 'DOWN' })
   }
-  if (!programs.some(row => row.program === 'transmission')) {
+  if (transmission && !programs.some(row => row.program === 'transmission')) {
     programs.push({ program: 'transmission', state: transmission.up ? 'RUNNING' : 'DOWN' })
   }
   return {
     ts: Date.now(),
     status: programs,
-    downloads: [...qbit.rows, ...transmission.rows, ...acquire],
+    downloads: [...qbit.rows, ...(transmission?.rows ?? []), ...acquireResult.rows],
     treasury,
     catalog,
     identity,
     xmtp,
     goals,
     todos,
+    probeErrors,
   }
 }
 
-async function supervisorStatus(sock: string): Promise<StatusRow[]> {
+async function supervisorStatus(sock: string): Promise<{ rows: StatusRow[]; error?: ProbeError }> {
   try {
     const { stdout } = await exec('supervisorctl', ['-s', `unix://${sock}`, 'status'], { timeout: 4000 })
-    return stdout.split('\n').filter(Boolean).map(line => {
-      const [program, state, ...rest] = line.trim().split(/\s+/)
-      return { program: program ?? 'unknown', state: state ?? 'UNKNOWN', uptime: rest.join(' ') || undefined }
-    })
-  } catch {
-    return []
+    return {
+      rows: stdout.split('\n').filter(Boolean).map(line => {
+        const [program, state, ...rest] = line.trim().split(/\s+/)
+        return { program: program ?? 'unknown', state: state ?? 'UNKNOWN', uptime: rest.join(' ') || undefined }
+      }),
+    }
+  } catch (err) {
+    return {
+      rows: [],
+      error: { source: 'supervisorctl', message: errMsg(err), ts: Date.now() },
+    }
   }
 }
 
@@ -113,16 +128,21 @@ async function transmissionDownloads(origin: string): Promise<{ up: boolean; row
   }
 }
 
-async function downloadRecords(file: string): Promise<DownloadRow[]> {
+async function downloadRecords(file: string): Promise<{ rows: DownloadRow[]; error?: ProbeError }> {
   try {
     const parsed = JSON.parse(await readFile(file, 'utf8')) as { records?: Record<string, Record<string, unknown>> }
     const records = parsed.records ?? {}
-    return Object.values(records).map(record => ({
-      client: 'download',
-      state: String(record['state'] ?? 'unknown'),
-      progress: Number(record['progress'] ?? 0) || 0,
-    }))
-  } catch {
-    return []
+    return {
+      rows: Object.values(records).map(record => ({
+        client: 'download',
+        state: String(record['state'] ?? 'unknown'),
+        progress: Number(record['progress'] ?? 0) || 0,
+      })),
+    }
+  } catch (err) {
+    return {
+      rows: [],
+      error: { source: 'downloads.json', message: errMsg(err), ts: Date.now() },
+    }
   }
 }

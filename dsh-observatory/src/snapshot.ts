@@ -49,6 +49,13 @@ export interface TodoViewRow {
   activeTask?: string
 }
 
+export interface ProbeError {
+  source: string
+  message: string
+  ts?: number
+  domain?: string
+}
+
 export interface DomainFleetRow {
   domain: string
   treasuryState: string
@@ -58,6 +65,10 @@ export interface DomainFleetRow {
   activeGoals: number
   agentId?: string
   owner?: string
+  address?: string
+  balanceSummary?: string
+  activeTask?: string
+  latestReceiptUrl?: string
 }
 
 export interface LiveFile {
@@ -72,6 +83,7 @@ export interface LiveFile {
   catalog: CatalogRow[]
   identity: IdentityRow | null
   xmtp: { status: string; reason?: string } | null
+  probeErrors?: ProbeError[]
 }
 
 export interface StatusRow {
@@ -117,6 +129,7 @@ export interface IdentityRow {
   tokenUri?: string
   tx?: string
   owner?: string
+  chain?: string
 }
 
 const DROP = new Set([
@@ -213,6 +226,42 @@ export function goalRowFromChange(sessionId: string, change: Record<string, unkn
   }
 }
 
+const TESTNET_CHAINS = new Set(['84532', 'base-sepolia', '11155111', 'sepolia', '314159', 'filecoin-calibration'])
+const MAINNET_CHAINS = new Set(['8453', 'base', '1', 'ethereum', '314', 'filecoin'])
+
+export type NetworkPosture = 'testnet' | 'mainnet' | 'mixed'
+
+export function inferNetwork(chains: readonly (string | number | undefined)[]): NetworkPosture {
+  let hasTestnet = false
+  let hasMainnet = false
+  for (const raw of chains) {
+    if (raw == null || raw === '') continue
+    const id = String(raw).toLowerCase()
+    if (TESTNET_CHAINS.has(id)) hasTestnet = true
+    else if (MAINNET_CHAINS.has(id)) hasMainnet = true
+  }
+  if (hasMainnet && !hasTestnet) return 'mainnet'
+  if (hasMainnet && hasTestnet) return 'mixed'
+  return 'testnet'
+}
+
+export function ipfsGatewayUrl(uri: string | undefined): string | undefined {
+  if (!uri) return undefined
+  if (uri.startsWith('http://') || uri.startsWith('https://')) return uri
+  if (uri.startsWith('ipfs://')) return `https://ipfs.io/ipfs/${uri.slice('ipfs://'.length)}`
+  return undefined
+}
+
+export function resolveIdentityChain(live: LiveFile, rows: readonly LedgerRow[]): string {
+  if (live.identity?.chain) return live.identity.chain
+  const owner = live.identity?.owner
+  if (owner) {
+    const ownerBalance = rows.find(r => r.kind === 'balance' && r.address === owner && r.chain)
+    if (ownerBalance?.chain) return ownerBalance.chain
+  }
+  return 'sepolia'
+}
+
 export function buildSnapshot(
   rows: readonly LedgerRow[],
   live: LiveFile,
@@ -233,29 +282,75 @@ export function buildSnapshot(
     ...row,
     explorer: explorerUrl(row.chain, 'address', row.address) ?? explorerUrl(row.chain, 'tx', row.tx) ?? explorerUrl(row.chain, 'address', row.token),
   })
-  const fleet = live.fleet ?? []
-  const filteredFleet = dom ? fleet.filter(f => f.domain === dom) : fleet
+  const identityChain = live.identity ? resolveIdentityChain(live, rows) : undefined
+  const identity = live.identity
+    ? {
+        ...live.identity,
+        chain: identityChain,
+        explorer: explorerUrl(identityChain, 'tx', live.identity.tx) ?? explorerUrl(identityChain, 'address', live.identity.owner),
+        tokenGateway: ipfsGatewayUrl(live.identity.tokenUri),
+      }
+    : null
+  const catalogRows = byDom(live.catalog).map(row => ({
+    ...row,
+    explorer: explorerUrl(row.chain, 'address', row.token) ?? (row.cid ? `https://ipfs.io/ipfs/${row.cid}` : undefined),
+  }))
+  const balances = windowed.filter(row => row.kind === 'balance').map(withLink)
+  const revenue = windowed.filter(row => row.kind === 'revenue').map(withLink)
+  const fleetRaw = live.fleet ?? []
+  const filteredFleet = (dom ? fleetRaw.filter(f => f.domain === dom) : fleetRaw).map(f => {
+    const domBalances = rows.filter(r => r.domain === f.domain && r.kind === 'balance')
+    const latestBal = domBalances[domBalances.length - 1]
+    const domLaunch = [...rows].reverse().find(r => r.domain === f.domain && (r.kind === 'launch' || r.kind === 'revenue') && r.tx)
+    const domGoal = (live.goals ?? []).find(g => g.domain === f.domain && g.phase && g.phase !== 'cleared' && g.phase !== 'completed')
+    const domTodo = (live.todos ?? []).find(t => t.domain === f.domain && t.activeTask)
+    const domCat = (live.catalog ?? []).find(c => c.domain === f.domain && c.cid)
+    const latestReceiptUrl = f.latestReceiptUrl
+      ?? (domLaunch ? (explorerUrl(domLaunch.chain, 'tx', domLaunch.tx) ?? explorerUrl(domLaunch.chain, 'address', domLaunch.token)) : undefined)
+      ?? (latestBal?.tx ? explorerUrl(latestBal.chain, 'tx', latestBal.tx) : undefined)
+      ?? (domCat?.cid ? `https://ipfs.io/ipfs/${domCat.cid}` : undefined)
+    const balanceSummary = f.balanceSummary
+      ?? (latestBal && latestBal.amount !== undefined && latestBal.token
+        ? `${latestBal.amount} ${latestBal.token}`
+        : undefined)
+    return {
+      ...f,
+      ...(f.address || f.owner || latestBal?.address ? { address: f.address ?? f.owner ?? latestBal?.address } : {}),
+      ...(balanceSummary ? { balanceSummary } : {}),
+      ...(f.activeTask || domGoal?.objective || domTodo?.activeTask ? { activeTask: f.activeTask ?? domTodo?.activeTask ?? domGoal?.objective } : {}),
+      ...(latestReceiptUrl ? { latestReceiptUrl } : {}),
+    }
+  })
   const domains = [...new Set([
-    ...fleet.map(f => f.domain),
+    ...fleetRaw.map(f => f.domain),
     ...rows.map(r => r.domain).filter((d): d is string => Boolean(d)),
   ])]
+  const network = inferNetwork([
+    identityChain,
+    ...balances.map(r => r.chain),
+    ...launches.map(r => r.chain),
+    ...revenue.map(r => r.chain),
+    ...catalogRows.map(r => r.chain),
+  ])
   return {
     generatedAt: Date.now(),
+    network,
     domains,
     fleet: filteredFleet,
     status: live.status,
     downloads: byDom(live.downloads),
     treasury: dom && live.treasury?.domain && live.treasury.domain !== dom ? null : live.treasury,
-    balances: windowed.filter(row => row.kind === 'balance').map(withLink),
+    balances,
     burn: windowed.filter(row => row.kind === 'burn'),
     tokens: windowed.filter(row => row.kind === 'tokens'),
-    revenue: windowed.filter(row => row.kind === 'revenue').map(withLink),
+    revenue,
     launches,
-    catalog: byDom(live.catalog).map(row => ({ ...row, explorer: explorerUrl(row.chain, 'address', row.token) })),
-    identity: live.identity ? { ...live.identity, explorer: explorerUrl(undefined, 'tx', live.identity.tx) } : null,
+    catalog: catalogRows,
+    identity,
     xmtp: live.xmtp,
     goals: byDom(live.goals),
     todos: byDom(live.todos),
+    probeErrors: byDom(live.probeErrors),
   }
 }
 
@@ -270,4 +365,5 @@ export const EMPTY_LIVE: LiveFile = {
   catalog: [],
   identity: null,
   xmtp: null,
+  probeErrors: [],
 }

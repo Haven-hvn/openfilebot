@@ -70,6 +70,7 @@ export class ObservatoryStore {
     const catalog = [...rootLive.catalog]
     const goals = [...(rootLive.goals ?? [])]
     const todos = [...(rootLive.todos ?? [])]
+    const probeErrors = [...(rootLive.probeErrors ?? [])]
     const fleet: DomainFleetRow[] = []
 
     let totalValueUsd = 0
@@ -97,6 +98,7 @@ export class ObservatoryStore {
       for (const c of sub.catalog) catalog.push({ ...c, domain: c.domain ?? domain })
       for (const g of sub.goals ?? []) goals.push({ ...g, domain: g.domain ?? domain })
       for (const t of sub.todos ?? []) todos.push({ ...t, domain: t.domain ?? domain })
+      for (const e of sub.probeErrors ?? []) probeErrors.push({ ...e, domain: e.domain ?? domain })
 
       if (sub.treasury) {
         anyTreasury = true
@@ -138,6 +140,7 @@ export class ObservatoryStore {
       xmtp: rootLive.xmtp,
       goals,
       todos,
+      probeErrors,
     }
   }
 

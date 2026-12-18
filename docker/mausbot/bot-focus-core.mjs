@@ -508,6 +508,17 @@ function flushGreetingCache() {
       timeout: 15_000,
     });
     log('restarted openmausbot to flush in-memory greeting cache');
+    // Restarting openmausbot invalidates any pair code minted during initial
+    // startup; re-run mausbot-pair so container logs always end with a valid link.
+    try {
+      execFileSync('supervisorctl', ['-s', `unix://${sock}`, 'restart', 'mausbot-pair'], {
+        stdio: 'ignore',
+        timeout: 15_000,
+      });
+      log('re-triggered mausbot-pair after openmausbot restart');
+    } catch (e) {
+      log(`could not re-trigger mausbot-pair (${e.message}); continuing`);
+    }
   } catch (e) {
     log(`could not restart openmausbot after greeting rewrite (${e.message}); continuing`);
   }

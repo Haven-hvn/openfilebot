@@ -88,12 +88,15 @@ COPY dsh-persona/ /opt/stack/dsh-persona/
 # Clone lands at /opt/dsh-arr and is kept: the copies under /opt/stack
 # resolve file:../dsh-arr/... only via the workspace install below; the
 # in-clone build resolves dsh-tool-download's file:../dsh-tool-prowlarr.
-ARG DSH_ARR_REPO=https://github.com/Haven-hvn/dsh-arr.git
-ARG DSH_ARR_REF=main
+ARG DSH_ARR_REPO=https://github.com/openfilebot/dsh-arr.git
+ARG DSH_ARR_REF=84a4b226ca2138408826bd953cf9bb2b28d77713
 # Pre-build the clone (dsh-tool-download snapshots dsh-tool-prowlarr's lib/
 # via its file: dep), then copy all three sibling packages into /opt/stack
 # and join them to the stack workspace so pnpm installs their peers.
-RUN git clone -q --depth 1 --branch "$DSH_ARR_REF" "$DSH_ARR_REPO" /opt/dsh-arr \
+RUN git init -q /opt/dsh-arr \
+    && git -C /opt/dsh-arr remote add origin "$DSH_ARR_REPO" \
+    && git -C /opt/dsh-arr fetch -q --depth 1 origin "$DSH_ARR_REF" \
+    && git -C /opt/dsh-arr checkout -q FETCH_HEAD \
     && cd /opt/dsh-arr && pnpm install --no-frozen-lockfile --ignore-scripts \
     && pnpm -r --workspace-concurrency=1 run build \
     && cp -a /opt/dsh-arr/dsh-tool-prowlarr /opt/stack/dsh-tool-prowlarr \

@@ -10,8 +10,8 @@
 # All state lives in /data. See docker/README.md for run instructions.
 # Pin the base by digest so an upstream `:latest` move cannot silently change
 # MausBot beneath a released image. Override with --build-arg OMB_IMAGE=... to
-# move to a newer verified MausBot (this digest is v0.1.205, verified 2026-12-12).
-ARG OMB_IMAGE=ghcr.io/milind-soni/openmausbot@sha256:9a4bc972fec2494dba10f2de691a887df009334838ee283e8e3b87cd955d7ba4
+# move to a newer verified MausBot (this digest is v0.1.211, bumped 2026-12-18).
+ARG OMB_IMAGE=ghcr.io/milind-soni/openmausbot@sha256:4662c24ae7fead39cc0fd8a7b537110a80ce1ccc0f815bbed3afb8daa24fd4c1
 FROM ${OMB_IMAGE}
 
 USER root
@@ -40,7 +40,7 @@ RUN apt-get update && apt-get install -y --no-install-recommends \
     && rm -rf /var/lib/apt/lists/*
 
 # yt-dlp (pinned, pure Python — works on ARM64 and x64).
-ARG YTDLP_VERSION=2026.11.23
+ARG YTDLP_VERSION=2026.12.12
 RUN pip3 install --no-cache-dir --break-system-packages "yt-dlp==${YTDLP_VERSION}" \
     && yt-dlp --version
 
@@ -64,7 +64,7 @@ RUN case "${TARGETARCH}" in \
 # plugin's @deepseek-ai/dsh-* peers against this runtime version at
 # `dsh plugin add` and profile boot, so this pin must equal the stack's peers.
 RUN npm i -g --allow-scripts=@deepseek-ai/dsh-subprocess-local,koffi,node-pty,protobufjs \
-      @deepseek-ai/dsh@0.3.0-rc.1 pnpm@11.7.0 \
+      @deepseek-ai/dsh@0.3.0-rc.4 pnpm@11.29.1 \
     && npm cache clean --force
 
 # Agent helper runtime: keys.mjs (--no-xmtp) needs only viem.
@@ -170,7 +170,7 @@ COPY dsh-goal-autonomy/ /opt/stack/dsh-goal-autonomy/
 COPY dsh-tool-stepmania/ /opt/stack/dsh-tool-stepmania/
 
 # Pinned sibling SDK sources (keep in sync with docker/Dockerfile and ci.yml).
-ARG HAVEN_AOL_REF=2fc5bbfba170d7665b902fefb1ed8605ae14535c
+ARG HAVEN_AOL_REF=75d89003c930ba62a140d8e87385e57f0109bf70
 RUN git init -q /opt/haven-aol && cd /opt/haven-aol \
     && git remote add origin https://github.com/Haven-hvn/haven-aol.git \
     && git fetch -q --depth 1 origin ${HAVEN_AOL_REF} && git checkout -q FETCH_HEAD \

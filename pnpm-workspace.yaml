@@ -26,11 +26,11 @@ packages:
 # implicit installs or install-time lifecycle scripts are wanted here.
 verifyDepsBeforeRun: false
 # filecoin-pin 3.0.0 declares @filoz/synapse-core ^0.12.0 (<0.13.0); force the
-# single latest 0.13.1 / SDK 3.2.0 used directly by dsh-storage-synapse so the
+# single latest 0.13.5 / SDK 3.3.2 used directly by dsh-storage-synapse so the
 # Synapse instance filecoin-pin creates is not a second, older copy.
 overrides:
-  '@filoz/synapse-sdk': 3.2.0
-  '@filoz/synapse-core': 0.13.1
+  '@filoz/synapse-sdk': 3.3.2
+  '@filoz/synapse-core': 0.13.5
 ignoreScripts: true
 minimumReleaseAgeExclude:
   - '@deepseek-ai/*'

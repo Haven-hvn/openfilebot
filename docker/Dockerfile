@@ -21,7 +21,7 @@ RUN apt-get update && apt-get install -y --no-install-recommends \
     && rm -rf /var/lib/apt/lists/*
 
 # yt-dlp (pinned, pure Python — works on ARM64 and x64).
-ARG YTDLP_VERSION=2026.11.23
+ARG YTDLP_VERSION=2026.12.12
 RUN pip3 install --no-cache-dir --break-system-packages "yt-dlp==${YTDLP_VERSION}" \
     && yt-dlp --version
 
@@ -43,7 +43,7 @@ RUN case "${TARGETARCH}" in \
 # Published CLIs (pinned) + pnpm for profile assembly. dsh gates every
 # plugin's @deepseek-ai/dsh-* peers against this runtime version at
 # `dsh plugin add` and profile boot, so this pin must equal the stack's peers.
-RUN npm i -g @deepseek-ai/dsh@0.3.0-rc.1 @xmtp/convos-cli@0.10.23 pnpm@11.7.0 \
+RUN npm i -g @deepseek-ai/dsh@0.3.0-rc.4 @xmtp/convos-cli@0.10.23 pnpm@11.29.1 \
     && npm cache clean --force
 
 # Agent helper runtime: keys.mjs resolves these from sibling node_modules
@@ -113,7 +113,7 @@ COPY dsh-goal-autonomy/ /opt/stack/dsh-goal-autonomy/
 # haven-aol source: dsh-haven-aol depends on it via
 # file:../../haven-aol/packages/typescript, which resolves to /opt/haven-aol
 # from /opt/stack. Pinned to the commit the stack was developed against.
-ARG HAVEN_AOL_REF=2fc5bbfba170d7665b902fefb1ed8605ae14535c
+ARG HAVEN_AOL_REF=75d89003c930ba62a140d8e87385e57f0109bf70
 RUN git init -q /opt/haven-aol && cd /opt/haven-aol \
     && git remote add origin https://github.com/Haven-hvn/haven-aol.git \
     && git fetch -q --depth 1 origin ${HAVEN_AOL_REF} && git checkout -q FETCH_HEAD \

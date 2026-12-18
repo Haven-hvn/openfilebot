@@ -30,20 +30,20 @@
     "prepare": "tsdown"
   },
   "dependencies": {
-    "@bankr/launch-sdk": "=1.0.0",
-    "@deepseek-ai/schemastery": "3.20.0",
-    "viem": "2.58.6"
+    "@bankr/launch-sdk": "=1.1.0",
+    "@deepseek-ai/schemastery": "3.20.1",
+    "viem": "2.58.14"
   },
   "peerDependencies": {
-    "@deepseek-ai/cordis": "~4.2.0",
-    "@deepseek-ai/dsh-tools": "0.3.0-rc.1"
+    "@deepseek-ai/cordis": "~4.2.1",
+    "@deepseek-ai/dsh-tools": "0.3.0-rc.4"
   },
   "devDependencies": {
-    "@deepseek-ai/cordis": "4.2.0",
-    "@deepseek-ai/dsh-tools": "0.3.0-rc.1",
+    "@deepseek-ai/cordis": "4.2.1",
+    "@deepseek-ai/dsh-tools": "0.3.0-rc.4",
     "dsh-exactly-once": "workspace:=0.1.0",
-    "tsdown": "0.23.7",
-    "typescript": "7.0.2",
+    "tsdown": "0.23.10",
+    "typescript": "7.1.2",
     "vitest": "5.1.2"
   }
 }

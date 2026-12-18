@@ -117,6 +117,21 @@ jobs:
           set -euo pipefail
           IMAGE="$REPO:sha-${GITHUB_SHA::7}-amd64"
           cleanup() {
+            rc=$?
+            if [ "$rc" -ne 0 ]; then
+              echo "=== supervisor status ==="
+              docker exec smoke supervisorctl -s unix:///data/supervisor.sock status 2>&1 || true
+              echo "=== /api/health probe ==="
+              docker exec smoke curl -i -sS --max-time 5 http://127.0.0.1:8799/api/health 2>&1 || true
+              echo ""
+              for f in openmausbot.err.log openmausbot.log bot-focus.err.log bot-focus.log \
+                       dashboard.err.log prowlarr.err.log qbittorrent.err.log setup-indexers.err.log; do
+                if docker exec smoke test -s "/data/logs/$f" 2>/dev/null; then
+                  echo "=== /data/logs/$f ==="
+                  docker exec smoke tail -n 80 "/data/logs/$f" 2>&1 || true
+                fi
+              done
+            fi
             docker logs smoke 2>&1 | tail -n 80 || true
             docker rm -f smoke >/dev/null 2>&1 || true
             docker volume rm -f smoke-data >/dev/null 2>&1 || true
@@ -141,10 +156,16 @@ jobs:
             fi
             sleep 2
           done
-          test "$ready" = "1"
+          if [ "$ready" != "1" ]; then
+            echo "::error::OpenMausBot /api/health did not become ready within 120s"
+            exit 1
+          fi
 
           # Verify Observatory dashboard, Prowlarr, and qBittorrent (no 403).
-          docker exec smoke curl -sf http://127.0.0.1:8787/health | grep -q status
+          if ! docker exec smoke curl -sf http://127.0.0.1:8787/health | grep -q status; then
+            echo "::error::Observatory /health check failed"
+            exit 1
+          fi
           prowlarr_ok=0
           for _ in $(seq 1 30); do
             if docker exec smoke curl -sf http://127.0.0.1:9696/ping >/dev/null; then
@@ -153,7 +174,10 @@ jobs:
             fi
             sleep 2
           done
-          test "$prowlarr_ok" = "1"
+          if [ "$prowlarr_ok" != "1" ]; then
+            echo "::error::Prowlarr /ping did not become ready within 60s"
+            exit 1
+          fi
           qbit_ok=0
           for _ in $(seq 1 15); do
             if docker exec smoke curl -sf http://127.0.0.1:8080/api/v2/app/version >/dev/null; then
@@ -162,7 +186,10 @@ jobs:
             fi
             sleep 2
           done
-          test "$qbit_ok" = "1"
+          if [ "$qbit_ok" != "1" ]; then
+            echo "::error::qBittorrent API did not become ready within 30s"
+            exit 1
+          fi
 
           # Verify the Harold playbook is baked into the image.
           docker exec smoke test -f /opt/playbooks/harold/bot.md
@@ -181,7 +208,11 @@ jobs:
             fi
             sleep 3
           done
-          test "$harold_ok" = "1"
+          if [ "$harold_ok" != "1" ]; then
+            echo "::error::Harold bot was not installed with soul and avatar within 90s"
+            docker exec smoke cat /tmp/bots.json 2>&1 || true
+            exit 1
+          fi
 
           # Verify `openmausbot pair` works from docker exec (root -> maus drop).
           pair_out=$(docker exec smoke openmausbot pair)
@@ -269,6 +300,21 @@ jobs:
           set -euo pipefail
           IMAGE="$REPO:sha-${GITHUB_SHA::7}-arm64"
           cleanup() {
+            rc=$?
+            if [ "$rc" -ne 0 ]; then
+              echo "=== supervisor status ==="
+              docker exec smoke-arm64 supervisorctl -s unix:///data/supervisor.sock status 2>&1 || true
+              echo "=== /api/health probe ==="
+              docker exec smoke-arm64 curl -i -sS --max-time 5 http://127.0.0.1:8799/api/health 2>&1 || true
+              echo ""
+              for f in openmausbot.err.log openmausbot.log bot-focus.err.log bot-focus.log \
+                       dashboard.err.log prowlarr.err.log qbittorrent.err.log setup-indexers.err.log; do
+                if docker exec smoke-arm64 test -s "/data/logs/$f" 2>/dev/null; then
+                  echo "=== /data/logs/$f ==="
+                  docker exec smoke-arm64 tail -n 60 "/data/logs/$f" 2>&1 || true
+                fi
+              done
+            fi
             docker logs smoke-arm64 2>&1 | tail -n 60 || true
             docker rm -f smoke-arm64 >/dev/null 2>&1 || true
             docker volume rm -f smoke-arm64-data >/dev/null 2>&1 || true
@@ -293,9 +339,15 @@ jobs:
             fi
             sleep 2
           done
-          test "$ready" = "1"
+          if [ "$ready" != "1" ]; then
+            echo "::error::arm64 OpenMausBot /api/health did not become ready within 240s"
+            exit 1
+          fi
 
-          docker exec smoke-arm64 curl -sf http://127.0.0.1:8787/health | grep -q status
+          if ! docker exec smoke-arm64 curl -sf http://127.0.0.1:8787/health | grep -q status; then
+            echo "::error::arm64 Observatory /health check failed"
+            exit 1
+          fi
           prowlarr_ok=0
           for _ in $(seq 1 60); do
             if docker exec smoke-arm64 curl -sf http://127.0.0.1:9696/ping >/dev/null; then
@@ -304,7 +356,10 @@ jobs:
             fi
             sleep 2
           done
-          test "$prowlarr_ok" = "1"
+          if [ "$prowlarr_ok" != "1" ]; then
+            echo "::error::arm64 Prowlarr /ping did not become ready within 120s"
+            exit 1
+          fi
           qbit_ok=0
           for _ in $(seq 1 45); do
             if docker exec smoke-arm64 curl -sf http://127.0.0.1:8080/api/v2/app/version >/dev/null; then
@@ -313,7 +368,10 @@ jobs:
             fi
             sleep 2
           done
-          test "$qbit_ok" = "1"
+          if [ "$qbit_ok" != "1" ]; then
+            echo "::error::arm64 qBittorrent API did not become ready within 90s"
+            exit 1
+          fi
 
           # Catches a wrong-arch native addon even when the JS layer starts.
           ver=$(docker exec -u maus smoke-arm64 /opt/agent/dsh-acp-wrapper.sh --version)

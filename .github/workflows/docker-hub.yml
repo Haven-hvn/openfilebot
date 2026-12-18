@@ -162,7 +162,17 @@ jobs:
           fi
 
           # Verify Observatory dashboard, Prowlarr, and qBittorrent (no 403).
-          if ! docker exec smoke curl -sf http://127.0.0.1:8787/health | grep -q status; then
+          # Observatory intentionally returns HTTP 503 before the first live.json
+          # snapshot is written, so omit `-f` and verify the JSON payload itself.
+          obs_ok=0
+          for _ in $(seq 1 15); do
+            if docker exec smoke curl -sS --max-time 5 http://127.0.0.1:8787/health 2>/dev/null | grep -q '"status"'; then
+              obs_ok=1
+              break
+            fi
+            sleep 2
+          done
+          if [ "$obs_ok" != "1" ]; then
             echo "::error::Observatory /health check failed"
             exit 1
           fi
@@ -344,7 +354,15 @@ jobs:
             exit 1
           fi
 
-          if ! docker exec smoke-arm64 curl -sf http://127.0.0.1:8787/health | grep -q status; then
+          obs_ok=0
+          for _ in $(seq 1 30); do
+            if docker exec smoke-arm64 curl -sS --max-time 5 http://127.0.0.1:8787/health 2>/dev/null | grep -q '"status"'; then
+              obs_ok=1
+              break
+            fi
+            sleep 2
+          done
+          if [ "$obs_ok" != "1" ]; then
             echo "::error::arm64 Observatory /health check failed"
             exit 1
           fi

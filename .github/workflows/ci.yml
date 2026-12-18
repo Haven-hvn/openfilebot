@@ -28,7 +28,7 @@ jobs:
             && git remote add origin https://github.com/Haven-hvn/haven-aol.git \
             && git fetch -q --depth 1 origin 75d89003c930ba62a140d8e87385e57f0109bf70 \
             && git checkout -q FETCH_HEAD && cd ..
-          git clone -q --depth 1 --branch main https://github.com/Haven-hvn/dsh-arr.git dsh-arr
+          git clone -q --depth 1 --branch main https://github.com/openfilebot/dsh-arr.git dsh-arr
           # dsh-bankr-launch's @bankr/launch-sdk comes from npm (pinned
           # in its package.json) — no sibling clone needed.
 

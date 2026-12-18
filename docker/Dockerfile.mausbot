@@ -147,7 +147,7 @@ COPY dsh-persona/ /opt/stack/dsh-persona/
 # Clone lands at /opt/dsh-arr and is kept: the copies under /opt/stack
 # resolve file:../dsh-arr/... only via the workspace install below; the
 # in-clone build resolves dsh-tool-download's file:../dsh-tool-prowlarr.
-ARG DSH_ARR_REPO=https://github.com/Haven-hvn/dsh-arr.git
+ARG DSH_ARR_REPO=https://github.com/openfilebot/dsh-arr.git
 ARG DSH_ARR_REF=main
 # Pre-build the clone (dsh-tool-download snapshots dsh-tool-prowlarr's lib/
 # via its file: dep), then copy all three sibling packages into /opt/stack

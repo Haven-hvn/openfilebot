@@ -14,7 +14,7 @@
  *   node /opt/agent/flight-check.mjs --json      # JSON
  *   node /opt/agent/flight-check.mjs --markdown  # Plain-English summary card
  */
-import { existsSync, readFileSync } from 'node:fs';
+import { existsSync, readFileSync, realpathSync } from 'node:fs';
 import { pathToFileURL } from 'node:url';
 
 function safeRead(path) {
@@ -296,7 +296,14 @@ export function formatFlightCheckMarkdown(report) {
   return lines.join('\n');
 }
 
-const isMain = process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href;
+const isMain = (() => {
+  if (!process.argv[1]) return false;
+  try {
+    return import.meta.url === pathToFileURL(realpathSync(process.argv[1])).href;
+  } catch {
+    return false;
+  }
+})();
 if (isMain) {
   const report = await runFlightCheck();
   if (process.argv.includes('--markdown')) {

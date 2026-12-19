@@ -248,8 +248,31 @@ export function inferNetwork(chains: readonly (string | number | undefined)[]): 
 export function ipfsGatewayUrl(uri: string | undefined): string | undefined {
   if (!uri) return undefined
   if (uri.startsWith('http://') || uri.startsWith('https://')) return uri
-  if (uri.startsWith('ipfs://')) return `https://ipfs.io/ipfs/${uri.slice('ipfs://'.length)}`
+  if (uri.startsWith('ipfs://')) {
+    const rest = uri.slice('ipfs://'.length)
+    return rest && !rest.startsWith('sha256:') ? `https://ipfs.io/ipfs/${rest}` : undefined
+  }
   return undefined
+}
+
+export function cidGatewayUrl(cid: string | undefined): string | undefined {
+  if (!cid) return undefined
+  if (cid.startsWith('sha256:') || cid.startsWith('0x')) return undefined
+  return `https://ipfs.io/ipfs/${cid}`
+}
+
+function formatBalanceAmount(amount: number, token: string | undefined): string {
+  // Guard against legacy raw 18-decimal wei rows already persisted in ledger.jsonl.
+  if (Number.isFinite(amount) && amount >= 1e12 && token && token.toUpperCase().includes('USD')) {
+    return (amount / 1e18).toFixed(4).replace(/\.?0+$/, '')
+  }
+  if (!Number.isFinite(amount)) return '0'
+  return amount % 1 === 0 ? String(amount) : amount.toFixed(4).replace(/\.?0+$/, '')
+}
+
+function isTestnetChain(chain: string | number | undefined): boolean {
+  if (chain == null || chain === '') return false
+  return TESTNET_CHAINS.has(String(chain).toLowerCase())
 }
 
 export function resolveIdentityChain(live: LiveFile, rows: readonly LedgerRow[]): string {
@@ -293,9 +316,17 @@ export function buildSnapshot(
     : null
   const catalogRows = byDom(live.catalog).map(row => ({
     ...row,
-    explorer: explorerUrl(row.chain, 'address', row.token) ?? (row.cid ? `https://ipfs.io/ipfs/${row.cid}` : undefined),
+    explorer: explorerUrl(row.chain, 'address', row.token) ?? cidGatewayUrl(row.cid),
   }))
-  const balances = windowed.filter(row => row.kind === 'balance').map(withLink)
+  const balances = windowed.filter(row => row.kind === 'balance').map(row => {
+    const testnet = isTestnetChain(row.chain)
+    const displayAmount = formatBalanceAmount(Number(row.amount ?? 0), row.token)
+    return {
+      ...withLink(row),
+      ...(row.amount !== undefined ? { displayAmount, amount: Number(displayAmount) } : {}),
+      ...(testnet ? { usd: 0, isTestnet: true } : {}),
+    }
+  })
   const revenue = windowed.filter(row => row.kind === 'revenue').map(withLink)
   const fleetRaw = live.fleet ?? []
   const filteredFleet = (dom ? fleetRaw.filter(f => f.domain === dom) : fleetRaw).map(f => {
@@ -308,10 +339,10 @@ export function buildSnapshot(
     const latestReceiptUrl = f.latestReceiptUrl
       ?? (domLaunch ? (explorerUrl(domLaunch.chain, 'tx', domLaunch.tx) ?? explorerUrl(domLaunch.chain, 'address', domLaunch.token)) : undefined)
       ?? (latestBal?.tx ? explorerUrl(latestBal.chain, 'tx', latestBal.tx) : undefined)
-      ?? (domCat?.cid ? `https://ipfs.io/ipfs/${domCat.cid}` : undefined)
+      ?? cidGatewayUrl(domCat?.cid)
     const balanceSummary = f.balanceSummary
       ?? (latestBal && latestBal.amount !== undefined && latestBal.token
-        ? `${latestBal.amount} ${latestBal.token}`
+        ? `${formatBalanceAmount(latestBal.amount, latestBal.token)} ${latestBal.token}${isTestnetChain(latestBal.chain) ? ' (testnet)' : ''}`
         : undefined)
     return {
       ...f,

@@ -178,7 +178,6 @@
   config:
     torrentClients: ['qbittorrent']
     qbittorrentUrl: http://127.0.0.1:8080
-    transmissionUrl: ''
     downloadDir: !!js >-
       process.env.HAVEN_DOMAIN ? `/data/downloads/${process.env.HAVEN_DOMAIN}` : '/data/downloads'
 
@@ -189,7 +188,6 @@
     domain: !!js >-
       process.env.HAVEN_DOMAIN || undefined
     qbittorrentUrl: http://127.0.0.1:8080
-    transmissionUrl: ''
     prowlarrUrl: http://127.0.0.1:9696
     downloadStore: !!js >-
       process.env.HAVEN_DOMAIN ? `/data/downloads/${process.env.HAVEN_DOMAIN}/downloads.json` : '/data/downloads/downloads.json'

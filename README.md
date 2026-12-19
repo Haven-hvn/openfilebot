@@ -39,7 +39,7 @@ Spits `Invite URL: https://popup.convos.org/v2?i=...` + ANSI QR (`qrencode -t AN
 | [`dsh-persona`](./dsh-persona) | Haven persona / system instructions | `agent/request` composition; generic instruction to call `wallet_info` when address/balance/funding asked |
 | [`dsh-tool-prowlarr`](https://github.com/Haven-hvn/dsh-arr/tree/main/dsh-tool-prowlarr) | Prowlarr indexer search bridge (in sibling `dsh-arr` repo) | `prowlarr_indexers` / `prowlarr_search` read-only tools via `ctx.tools` |
 | [`dsh-tool-gazelle`](https://github.com/Haven-hvn/dsh-arr/tree/main/dsh-tool-gazelle) | Gazelle music ontology & SQLite graph (in sibling `dsh-arr` repo) | single `gazelle_music` tool via `ctx.tools` |
-| `dsh-tool-download` (sibling [`dsh-arr`](https://github.com/Haven-hvn/dsh-arr) repo) | Download arm (Haven `acquisition/` port, torrent clients outsourced) | `download_file` / `download_status` tools via `ctx.tools`; qBittorrent → Transmission failover, no wallet seam |
+| `dsh-tool-download` (sibling [`dsh-arr`](https://github.com/Haven-hvn/dsh-arr) repo) | Download arm (Haven `acquisition/` port, torrent clients outsourced) | `download_file` / `download_status` tools via `ctx.tools`; qBittorrent backend, no wallet seam |
 
 ## Composition
 

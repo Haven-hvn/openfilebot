@@ -70,7 +70,7 @@ jobs:
         run: |
           python3 docker/sync-dockerhub-overview.py \
             "$REPO" \
-            "All-in-one headless DeepSeek Harness web3 agent (XMTP/Convos, Prowlarr, qBittorrent, Transmission)" \
+            "All-in-one headless DeepSeek Harness web3 agent (XMTP/Convos, Prowlarr, qBittorrent)" \
             docker/README.md
 
   push-mausbot:

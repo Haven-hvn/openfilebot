@@ -13,7 +13,6 @@ export interface Config {
   domain?: string
   pollMs?: number
   qbittorrentUrl?: string
-  transmissionUrl?: string
   prowlarrUrl?: string
   supervisorSock?: string
   downloadStore?: string
@@ -24,7 +23,6 @@ export const Config: z<Config> = z.object({
   domain: z.string(),
   pollMs: z.number().default(15_000),
   qbittorrentUrl: z.string().default('http://127.0.0.1:8080'),
-  transmissionUrl: z.string(),
   prowlarrUrl: z.string().default('http://127.0.0.1:9696'),
   supervisorSock: z.string().default('/data/supervisor.sock'),
   downloadStore: z.string().default('/data/downloads/downloads.json'),
@@ -148,8 +146,14 @@ export function apply(ctx: Context, config: Config): void {
   })
 
   on('synapse/funded', payload => {
-    const totalRaw = Number(payload['totalDepositedRaw'] ?? 0)
+    const chain = String(payload['chain'] ?? 'filecoin-calibration')
     const totalUsdfc = Number(payload['totalDepositedUsdfc'] ?? 0)
+    const totalRaw = Number(payload['totalDepositedRaw'] ?? 0)
+    // Prefer human-formatted USDFC units over raw 18-decimal wei.
+    const amount = Number.isFinite(totalUsdfc) && totalUsdfc > 0
+      ? totalUsdfc
+      : (Number.isFinite(totalRaw) ? totalRaw / 1e18 : 0)
+    const isTestnet = ['314159', 'filecoin-calibration', '11155111', 'sepolia', '84532', 'base-sepolia'].includes(chain.toLowerCase())
     const tx = typeof payload['txHash'] === 'string'
       ? payload['txHash']
       : typeof payload['allowanceTxHash'] === 'string'
@@ -158,10 +162,10 @@ export function apply(ctx: Context, config: Config): void {
     appendRow({
       ts: Date.now(),
       kind: 'balance',
-      chain: String(payload['chain'] ?? 'filecoin-calibration'),
+      chain,
       token: 'USDFC_PAY',
-      amount: Number.isFinite(totalRaw) ? totalRaw : 0,
-      usd: Number.isFinite(totalUsdfc) ? Math.round(totalUsdfc * 1_000_000) : 0,
+      amount,
+      usd: isTestnet ? 0 : (Number.isFinite(totalUsdfc) ? Math.round(totalUsdfc * 1_000_000) : 0),
       address: typeof payload['address'] === 'string' ? payload['address'] : undefined,
       tx,
     })
@@ -210,7 +214,6 @@ export function apply(ctx: Context, config: Config): void {
   const tick = () => {
     void refreshLive({
       qbittorrentUrl: config.qbittorrentUrl ?? 'http://127.0.0.1:8080',
-      transmissionUrl: config.transmissionUrl?.trim() || undefined,
       prowlarrUrl: config.prowlarrUrl ?? 'http://127.0.0.1:9696',
       supervisorSock: config.supervisorSock ?? '/data/supervisor.sock',
       downloadStore: config.downloadStore ?? '/data/downloads/downloads.json',

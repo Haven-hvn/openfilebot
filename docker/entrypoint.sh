@@ -202,7 +202,7 @@ EOF
   cp "$SKEL_ID_SRC" "$SKEL_ID_STAMP"
 
   log "preseeding service configs..."
-  mkdir -p /data/prowlarr /data/transmission /data/home/.config/qBittorrent
+  mkdir -p /data/prowlarr /data/home/.config/qBittorrent
   cat > /data/prowlarr/config.xml <<EOF
 <Config>
   <BindAddress>*</BindAddress>

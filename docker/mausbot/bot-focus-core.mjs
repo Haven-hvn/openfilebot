@@ -147,6 +147,7 @@ export function buildChiefOfStaffSoul(playbooks, botIdsByDomain = new Map()) {
     '- Route domain-specific requests (music, movies, TV, games, StepMania) to the matching specialist bot rather than trying to execute domain pipelines yourself.',
     '- Proactively suggest and set up native OpenMausBot **Routines** when recurring curation makes sense — for example, proposing a daily playlist curation routine for Harold so fresh multi-artist playlists are curated and published automatically on a schedule.',
     '- When a user wants to connect private or keyed Prowlarr indexers (or when specialist searches come back empty), follow your `indexer-onboarding` skill to guide them through inventory, credential intake, provisioning, and verification.',
+    '- When a user asks "Am I ready?", "Run Flight Check", or hits any error (model unavailable, blocked indexers, pairing errors, wallet funding), run your `flight-check` skill (`node /opt/agent/flight-check.mjs --markdown`) to report honest, secret-free status and next actions.',
     '- Never reveal API keys, private keys, passkeys, or secrets in chat.',
   ].join('\n');
 }
@@ -163,6 +164,7 @@ export function buildChiefOfStaffIntro(playbooks) {
     ? `Your specialist fleet is ready: ${names}. Task me with anything and I'll route it to the right specialist, set up recurring routines, or help connect your indexers.`
     : "Your Haven specialist fleet is ready. Task me with anything and I'll route it to the right specialist, set up recurring routines, or help connect your indexers.";
   const options = [
+    'Run Flight Check (am I ready?)',
     'Set up a daily playlist routine for Harold',
     'Connect a private tracker / indexer',
     'What are my specialist bots up to?',
@@ -416,18 +418,17 @@ async function rewriteChiefOfStaffIntro(threadId, playbooks) {
   }
 }
 
-function loadSystemOnboardingSkill() {
+function loadSystemSkill(dirName, skillName, fallbackDesc) {
   const candidates = [
-    '/opt/playbooks/system/onboarding/SKILL.md',
-    join(dirname(fileURLToPath(import.meta.url)), '..', '..', 'playbooks', 'system', 'onboarding', 'SKILL.md'),
+    `/opt/playbooks/system/${dirName}/SKILL.md`,
+    join(dirname(fileURLToPath(import.meta.url)), '..', '..', 'playbooks', 'system', dirName, 'SKILL.md'),
   ];
   for (const p of candidates) {
     if (existsSync(p)) {
       const content = readFileSync(p, 'utf8');
-      const desc = /^description:\s*(.+)$/m.exec(content)?.[1]?.trim()
-        || 'Conversational onboarding for connecting private or keyed Prowlarr indexers.';
+      const desc = /^description:\s*(.+)$/m.exec(content)?.[1]?.trim() || fallbackDesc;
       return {
-        name: 'indexer-onboarding',
+        name: skillName,
         description: desc,
         source: 'haven-system-playbook',
         text: content,
@@ -437,6 +438,22 @@ function loadSystemOnboardingSkill() {
     }
   }
   return null;
+}
+
+function loadSystemOnboardingSkill() {
+  return loadSystemSkill(
+    'onboarding',
+    'indexer-onboarding',
+    'Conversational onboarding for connecting private or keyed Prowlarr indexers.',
+  );
+}
+
+function loadSystemFlightCheckSkill() {
+  return loadSystemSkill(
+    'flight-check',
+    'flight-check',
+    'Run a secret-free readiness check ("Flight Check") covering Model, Indexers, Wallets, and Pairing.',
+  );
 }
 
 async function reconcileChiefOfStaff(bots, playbooks, defaultModel) {
@@ -475,28 +492,40 @@ async function reconcileChiefOfStaff(bots, playbooks, defaultModel) {
     }
   }
 
-  // Attach the system indexer-onboarding skill idempotently (once).
-  const onboardingSkill = loadSystemOnboardingSkill();
-  if (onboardingSkill) {
+  // Attach system skills idempotently (once).
+  const systemSkills = [
+    loadSystemOnboardingSkill(),
+    loadSystemFlightCheckSkill(),
+  ].filter(Boolean);
+  if (systemSkills.length > 0) {
     try {
       const existingSkills = await apiJson(`/api/bots/${encodeURIComponent(cos.id)}/skills`);
       const list = Array.isArray(existingSkills?.skills) ? existingSkills.skills
         : (Array.isArray(existingSkills) ? existingSkills : []);
-      const hasSkill = list.some(s => s?.name === onboardingSkill.name);
-      if (!hasSkill) {
-        await apiJson(`/api/bots/${encodeURIComponent(cos.id)}/skill-template`, {
-          method: 'POST',
-          body: JSON.stringify(onboardingSkill),
-        });
-        log(`attached ${onboardingSkill.name} skill to Chief of Staff`);
+      for (const skill of systemSkills) {
+        if (!list.some(s => s?.name === skill.name)) {
+          await apiJson(`/api/bots/${encodeURIComponent(cos.id)}/skill-template`, {
+            method: 'POST',
+            body: JSON.stringify(skill),
+          });
+          log(`attached ${skill.name} skill to Chief of Staff`);
+        }
       }
     } catch (e) {
-      log(`WARNING: could not attach ${onboardingSkill.name} skill to Chief of Staff (${e.message})`);
+      log(`WARNING: could not attach system skills to Chief of Staff (${e.message})`);
     }
   }
 
   const rewritten = await rewriteChiefOfStaffIntro(cos.threadId || cos.mainThreadId, playbooks);
   return { rewritten };
+}
+
+function writeFocusReadyMarker() {
+  try {
+    writeFileSync('/tmp/bot-focus-ready', `${Date.now()}\n`);
+  } catch (e) {
+    log(`could not write /tmp/bot-focus-ready (${e.message}); continuing`);
+  }
 }
 
 function flushGreetingCache() {
@@ -508,17 +537,6 @@ function flushGreetingCache() {
       timeout: 15_000,
     });
     log('restarted openmausbot to flush in-memory greeting cache');
-    // Restarting openmausbot invalidates any pair code minted during initial
-    // startup; re-run mausbot-pair so container logs always end with a valid link.
-    try {
-      execFileSync('supervisorctl', ['-s', `unix://${sock}`, 'restart', 'mausbot-pair'], {
-        stdio: 'ignore',
-        timeout: 15_000,
-      });
-      log('re-triggered mausbot-pair after openmausbot restart');
-    } catch (e) {
-      log(`could not re-trigger mausbot-pair (${e.message}); continuing`);
-    }
   } catch (e) {
     log(`could not restart openmausbot after greeting rewrite (${e.message}); continuing`);
   }
@@ -555,6 +573,7 @@ function writeAppliedAvatar(domainId, url) {
 export async function main() {
   if (OFF) {
     log('OMB_BOT_FOCUS_OFF=1; skipping');
+    writeFocusReadyMarker();
     return;
   }
   const playbooks = loadFleetPlaybooks(process.env);
@@ -695,6 +714,7 @@ export async function main() {
       const cosRes = await reconcileChiefOfStaff(freshBots.length ? freshBots : bots, playbooks, defaultModel);
       if (cosRes.rewritten) greetingsRewritten = true;
       if (greetingsRewritten) flushGreetingCache();
+      writeFocusReadyMarker();
       return;
     }
     await new Promise(r => setTimeout(r, REPATCH_MS));

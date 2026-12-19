@@ -159,7 +159,6 @@
 - id: tool-download
   config:
     qbittorrentUrl: http://127.0.0.1:8080
-    transmissionUrl: http://127.0.0.1:9091
     downloadDir: /var/lib/herald/downloads
 
 # ── Persona (native reality: hot key, testnets, host services) ───────
@@ -183,7 +182,7 @@
       MEDIA PIPELINE — search with prowlarr_search, fetch with download_file
       (poll download_status), or use your bash tool freely: `yt-dlp` and
       `ffmpeg` are installed on this host, plus Prowlarr (:9696),
-      qBittorrent (:8080), Transmission (:9091) on host localhost. Pin
+      qBittorrent (:8080) on host localhost. Pin
       finished files with synapse_pin, then
       record them with arkiv_create_entity. You own every handoff decision:
       which hit to fetch, which link to try next, what counts as content,

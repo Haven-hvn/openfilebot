@@ -15,7 +15,7 @@ ENV DEBIAN_FRONTEND=noninteractive \
 RUN apt-get update && apt-get install -y --no-install-recommends \
       ca-certificates curl git xz-utils \
       libicu72 \
-      qbittorrent-nox transmission-daemon \
+      qbittorrent-nox \
       ffmpeg qrencode supervisor \
       python3 python3-pip python3-mutagen \
     && rm -rf /var/lib/apt/lists/*

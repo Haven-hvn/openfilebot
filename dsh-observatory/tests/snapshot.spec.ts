@@ -78,6 +78,43 @@ describe('snapshot', () => {
     })
     expect(snap['probeErrors']).toEqual([{ source: 'supervisorctl', message: 'ENOENT' }])
   })
+
+  it('never turns sha256 digests into broken IPFS gateway URLs', () => {
+    const snap = buildSnapshot([], {
+      ...EMPTY_LIVE,
+      catalog: [
+        { cid: 'sha256:1bf88da074a501346e9f72ed86b9f620277fe98bd370f60ad74a6a67da6dae91', gate: 'none' },
+        { cid: 'bafyrealcid123', gate: 'none' },
+      ],
+    })
+    const catalog = snap['catalog'] as Array<{ cid: string; explorer?: string }>
+    expect(catalog[0]?.explorer).toBeUndefined()
+    expect(catalog[1]?.explorer).toBe('https://ipfs.io/ipfs/bafyrealcid123')
+  })
+
+  it('formats legacy raw wei and zeroes fake USD on testnet balances', () => {
+    const snap = buildSnapshot(
+      [
+        {
+          ts: 1,
+          kind: 'balance',
+          domain: 'music',
+          chain: 'filecoin-calibration',
+          token: 'USDFC_PAY',
+          amount: 3394264570801914400,
+          usd: 26434890,
+        },
+      ],
+      {
+        ...EMPTY_LIVE,
+        fleet: [{ domain: 'music', treasuryState: 'unfunded', totalValueUsd: 0, runwayDays: 0, catalogCount: 0, activeGoals: 0 }],
+      },
+    )
+    const balances = snap['balances'] as Array<{ amount: number; displayAmount: string; usd: number; isTestnet?: boolean }>
+    expect(balances[0]).toMatchObject({ amount: 3.3943, displayAmount: '3.3943', usd: 0, isTestnet: true })
+    const fleet = snap['fleet'] as Array<{ balanceSummary?: string }>
+    expect(fleet[0]?.balanceSummary).toBe('3.3943 USDFC_PAY (testnet)')
+  })
 })
 
 describe('goal + todo live views', () => {

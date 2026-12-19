@@ -2,9 +2,9 @@
 
 All-in-one single-container image bundling the **OpenMausBot Web / Desktop / Mobile GUI**, **five isolated DeepSeek Harness (`dsh`) specialist domain instantiations** (`music`, `movies`, `tv`, `games`, `stepmania`), **per-domain HD EVM wallets + Treasury Inbox disperse CLI (`haven-fund`)**, **Prowlarr**, **qBittorrent**, **`yt-dlp`**, **`ffmpeg`**, and the multi-domain **Observatory** status dashboard.
 
-Designed for single-container runtimes with **no `docker compose` required** (`wslc`, plain `docker run`, or `podman run`). OpenMausBot is the sole communication surface and wallet owner (no XMTP/Convos, no Transmission).
+Designed for single-container runtimes with **no `docker compose` required** (`wslc`, plain `docker run`, or `podman run`). OpenMausBot is the sole communication surface and wallet owner (no XMTP/Convos).
 
-> Looking for the smaller headless **Convos / XMTP** variant (with Transmission failover, no GUI)? See [`havencto/openfilebot`](https://hub.docker.com/r/havencto/openfilebot).
+> Looking for the smaller headless **Convos / XMTP** variant (no GUI)? See [`havencto/openfilebot`](https://hub.docker.com/r/havencto/openfilebot).
 
 ## Quickstart (single command)
 

@@ -1,6 +1,6 @@
 # Single all-in-one GUI agent image: OpenMausBot Web/Desktop/Mobile GUI +
 # DeepSeek Harness (`dsh`) + web3 agent stack + Prowlarr, qBittorrent,
-# ffmpeg, yt-dlp, and Observatory dashboard (no Transmission, no XMTP).
+# ffmpeg, yt-dlp, and Observatory dashboard (no XMTP).
 #
 # Built on top of the official multi-arch OpenMausBot server image
 # (node:24-bookworm-slim + compiled UI/server + DuckDB + Chrome + tini + bwrap)
@@ -82,6 +82,7 @@ COPY docker/keys.mjs docker/haven-fund.mjs docker/setup-indexers.mjs \
      docker/mausbot/no-body-timeout.cjs \
      docker/mausbot/seed-openmausbot.mjs docker/mausbot/seed-openmausbot-core.mjs \
      docker/mausbot/mausbot-pair.sh \
+     docker/mausbot/flight-check.mjs \
      docker/mausbot/bot-focus.mjs docker/mausbot/bot-focus-core.mjs \
      /opt/agent/
 RUN sed -i 's/\r$//' \
@@ -91,7 +92,9 @@ RUN sed -i 's/\r$//' \
       /opt/agent/entrypoint.sh \
       /opt/agent/dsh-acp-wrapper.sh /opt/agent/mausbot-pair.sh \
       /opt/agent/haven-fund.mjs \
+      /opt/agent/flight-check.mjs \
     && ln -sfn /opt/agent/haven-fund.mjs /usr/local/bin/haven-fund \
+    && ln -sfn /opt/agent/flight-check.mjs /usr/local/bin/haven-flight-check \
     && sh -n /opt/agent/entrypoint.sh \
     && sh -n /opt/agent/dsh-acp-wrapper.sh \
     && sh -n /opt/agent/mausbot-pair.sh \

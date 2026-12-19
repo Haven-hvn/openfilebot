@@ -23,6 +23,24 @@ if [ "$ready" != "1" ]; then
   exit 0
 fi
 
+# Wait for bot-focus to finish greeting rewrites (which restart openmausbot and
+# invalidate any earlier pairing code) so the very first printed link is valid.
+if [ "${OMB_BOT_FOCUS_OFF:-0}" != "1" ]; then
+  for _ in $(seq 1 30); do
+    if [ -f /tmp/bot-focus-ready ]; then
+      break
+    fi
+    sleep 2
+  done
+  # Re-confirm /api/health after any greeting-cache restart.
+  for _ in $(seq 1 30); do
+    if curl -sf "http://127.0.0.1:${PORT}/api/health" 2>/dev/null | grep -q openmausbot; then
+      break
+    fi
+    sleep 1
+  done
+fi
+
 echo ""
 echo "================================================================"
 echo "OpenMausBot Web GUI is ready."

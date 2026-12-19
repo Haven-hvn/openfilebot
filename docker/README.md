@@ -4,7 +4,7 @@ Two Docker Hub images are built from this directory:
 
 | Docker Hub Image | Communication Surface | Torrent Clients | Best For |
 |---|---|---|---|
-| [`havencto/openfilebot:latest`](https://hub.docker.com/r/havencto/openfilebot) (`docker/Dockerfile`) | Convos / XMTP (QR invite) + Observatory (`:8787`) | qBittorrent + Transmission | Lightweight headless autonomous agent |
+| [`havencto/openfilebot:latest`](https://hub.docker.com/r/havencto/openfilebot) (`docker/Dockerfile`) | Convos / XMTP (QR invite) + Observatory (`:8787`) | qBittorrent | Lightweight headless autonomous agent |
 | [`havencto/openfilebot-mausbot:latest`](https://hub.docker.com/r/havencto/openfilebot-mausbot) (`docker/Dockerfile.mausbot`) | OpenMausBot Web / Desktop / Mobile GUI (`:8799`) + Observatory (`:8787`) | qBittorrent only | Single-container GUI all-in-one (`wslc`, Docker, Podman — no compose) |
 
 ---
@@ -12,7 +12,7 @@ Two Docker Hub images are built from this directory:
 ## Headless XMTP/Convos image (`havencto/openfilebot`)
 
 Single fat image: dsh CLI + web3 agent stack + Prowlarr, qBittorrent,
-Transmission, ffmpeg, yt-dlp, and the Convos CLI. First boot instantiates
+ffmpeg, yt-dlp, and the Convos CLI. First boot instantiates
 two hot, agent-managed wallets (EVM + ICP) and a testnet-default profile;
 every boot starts the supervisor tree and prints a Convos invite QR.
 
@@ -37,7 +37,7 @@ podman run -d --name openfilebot -p 8787:8787 ...
 ```
 
 `http://127.0.0.1:8787` is the redacted snapshot. Prowlarr, qBittorrent, and
-Transmission stay on localhost. Do not `-p` them.
+qBittorrent stays on localhost. Do not `-p` it.
 
 ## First boot
 
@@ -122,7 +122,7 @@ reads are free).
 | `docker/entrypoint.sh` | risk gate → keys → profile → validate → profile install + layer refresh → supervisord |
 | `docker/keys.mjs` | EVM (viem) + ICP ed25519/principal + XMTP inbox derivation |
 | `docker/profile.patch.yml` | user patch layer: model, wallets, testnets, services |
-| `docker/supervisord.conf` | prowlarr, qbittorrent, transmission, setup, agent, QR |
+| `docker/supervisord.conf` | prowlarr, qbittorrent, setup, agent, QR |
 | `docker/setup-indexers.mjs` | idempotent public-indexer setup for Prowlarr |
 | `docker/convos-qr.sh` | idempotent Convos invite + QR (never fails the boot) |
 | `/data` (volume) | keys, dsh home/profile, service data, downloads, logs |
@@ -139,7 +139,7 @@ Built from `docker/Dockerfile.mausbot` and published as a standalone Docker Hub
 repository: **`havencto/openfilebot-mausbot:latest`** (full overview in
 `docker/mausbot/README.md`). Bundles the **OpenMausBot Web/Desktop/Mobile GUI**
 on top of the Haven web3 `dsh` stack, Prowlarr, qBittorrent, `yt-dlp`, `ffmpeg`,
-and Observatory in a **single container** — no `docker compose`, no Transmission,
+and Observatory in a **single container** — no `docker compose`,
 and no XMTP/Convos (OpenMausBot is the communication surface and sole wallet
 owner; works cleanly on `wslc`, plain `docker run`, or `podman run`).
 

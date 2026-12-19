@@ -10,14 +10,12 @@ describe('live qbittorrent status', () => {
     vi.stubGlobal('fetch', async (url: unknown) => {
       const target = String(url)
       if (target.includes(':8080')) return new Response('Forbidden', { status: 403 })
-      if (target.includes('/transmission/rpc')) return new Response('', { status: 409 })
       return new Response('', { status: 200 })
     })
     // Unreachable supervisor socket forces the HTTP-probe fallback path.
     const live = await refreshLive(
       {
         qbittorrentUrl: 'http://127.0.0.1:8080',
-        transmissionUrl: 'http://127.0.0.1:9091',
         prowlarrUrl: 'http://127.0.0.1:9696',
         supervisorSock: '/nonexistent/supervisor.sock',
         downloadStore: '/nonexistent/acquire.json',
@@ -28,29 +26,6 @@ describe('live qbittorrent status', () => {
       null,
     )
     expect(live.status.find(row => row.program === 'qbittorrent')).toMatchObject({ state: 'RUNNING' })
-    expect(live.status.find(row => row.program === 'transmission')).toMatchObject({ state: 'RUNNING' })
-  })
-
-  it('skips probing transmission when transmissionUrl is not configured', async () => {
-    const called: string[] = []
-    vi.stubGlobal('fetch', async (url: unknown) => {
-      const target = String(url)
-      called.push(target)
-      return new Response('', { status: 200 })
-    })
-    const live = await refreshLive(
-      {
-        qbittorrentUrl: 'http://127.0.0.1:8080',
-        prowlarrUrl: 'http://127.0.0.1:9696',
-        supervisorSock: '/nonexistent/supervisor.sock',
-        downloadStore: '/nonexistent/acquire.json',
-      },
-      [],
-      null,
-      null,
-      null,
-    )
-    expect(called.some(u => u.includes('transmission'))).toBe(false)
     expect(live.status.find(row => row.program === 'transmission')).toBeUndefined()
   })
 

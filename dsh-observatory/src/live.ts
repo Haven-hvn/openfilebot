@@ -7,7 +7,6 @@ const exec = promisify(execFile)
 
 export interface LiveConfig {
   qbittorrentUrl: string
-  transmissionUrl?: string
   prowlarrUrl: string
   supervisorSock: string
   downloadStore: string
@@ -19,29 +18,24 @@ function errMsg(err: unknown): string {
 }
 
 export async function refreshLive(config: LiveConfig, catalog: CatalogRow[], treasury: TreasuryPill | null, identity: LiveFile['identity'], xmtp: LiveFile['xmtp'], goals: LiveFile['goals'] = [], todos: LiveFile['todos'] = []): Promise<LiveFile> {
-  const txUrl = config.transmissionUrl?.trim() || undefined
-  const [statusResult, qbit, transmission, acquireResult, prowlarr] = await Promise.all([
+  const [statusResult, qbit, acquireResult, prowlarr] = await Promise.all([
     supervisorStatus(config.supervisorSock),
     qbitDownloads(config.qbittorrentUrl),
-    txUrl ? transmissionDownloads(txUrl) : Promise.resolve(null),
     downloadRecords(config.downloadStore),
     ping(config.prowlarrUrl, '/ping'),
   ])
   const probeErrors: ProbeError[] = []
   if (statusResult.error) probeErrors.push(statusResult.error)
   if (acquireResult.error) probeErrors.push(acquireResult.error)
-  const programs = statusResult.rows.filter(row => row.program !== 'prowlarr')
+  const programs = statusResult.rows.filter(row => row.program !== 'prowlarr' && row.program !== 'transmission')
   programs.push({ program: 'prowlarr', state: prowlarr ? 'RUNNING' : 'DOWN' })
   if (!programs.some(row => row.program === 'qbittorrent')) {
     programs.push({ program: 'qbittorrent', state: qbit.up ? 'RUNNING' : 'DOWN' })
   }
-  if (transmission && !programs.some(row => row.program === 'transmission')) {
-    programs.push({ program: 'transmission', state: transmission.up ? 'RUNNING' : 'DOWN' })
-  }
   return {
     ts: Date.now(),
     status: programs,
-    downloads: [...qbit.rows, ...(transmission?.rows ?? []), ...acquireResult.rows],
+    downloads: [...qbit.rows, ...acquireResult.rows],
     treasury,
     catalog,
     identity,
@@ -94,33 +88,6 @@ async function qbitDownloads(origin: string): Promise<{ up: boolean; rows: Downl
         progress: Number(item['progress'] ?? 0) || 0,
         bytesLeft: Number(item['amount_left'] ?? 0) || 0,
         speed: Number(item['dlspeed'] ?? 0) || 0,
-      })),
-    }
-  } catch {
-    return { up: false, rows: [] }
-  }
-}
-
-async function transmissionDownloads(origin: string): Promise<{ up: boolean; rows: DownloadRow[] }> {
-  try {
-    const response = await fetch(`${origin}/transmission/rpc`, {
-      method: 'POST',
-      headers: { 'content-type': 'application/json' },
-      body: JSON.stringify({ method: 'torrent-get', arguments: { fields: ['percentDone', 'status', 'rateDownload', 'leftUntilDone'] } }),
-      signal: AbortSignal.timeout(4000),
-    })
-    if (response.status === 409) return { up: true, rows: [] }
-    if (!response.ok) return { up: false, rows: [] }
-    const body = await response.json() as { arguments?: { torrents?: Array<Record<string, unknown>> } }
-    const torrents = body.arguments?.torrents ?? []
-    return {
-      up: true,
-      rows: torrents.map(item => ({
-        client: 'transmission',
-        state: String(item['status'] ?? 'unknown'),
-        progress: Number(item['percentDone'] ?? 0) || 0,
-        bytesLeft: Number(item['leftUntilDone'] ?? 0) || 0,
-        speed: Number(item['rateDownload'] ?? 0) || 0,
       })),
     }
   } catch {

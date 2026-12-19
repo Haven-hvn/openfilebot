@@ -21,14 +21,14 @@ export const Config: z<Config> = z.object({
   maxAutonomousGoalRounds: z.number().step(1).min(1).default(24),
   blockedAfterConsecutiveRounds: z.number().step(1).min(1).default(3),
   waitForBackgroundJobs: z.boolean().default(true),
-  operatorHoldFile: z.string().optional(),
+  operatorHoldFile: z.string(),
   patrol: z.object({
     enabled: z.boolean().default(true),
     cron: z.string().default(DEFAULT_PATROL_CRON),
     timezone: z.string().default('UTC'),
     sessionId: z.string().default(DEFAULT_PATROL_SESSION_ID),
     title: z.string().default(DEFAULT_PATROL_TITLE),
-    prompt: z.string().optional(),
+    prompt: z.string(),
   }).default({}),
 })
 

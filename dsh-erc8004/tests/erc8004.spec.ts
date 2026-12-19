@@ -488,13 +488,13 @@ describe('exactly-once: timeout-after-broadcast + read-back (real register path)
 })
 
 describe('persona onboarding', () => {
-  it('cordis.patch.yml contains ERC-8004 onboarding FIRST MESSAGE', async () => {
+  it('cordis.patch.yml contains plain-language onboarding FIRST MESSAGE', async () => {
     const { readFile } = await import('node:fs/promises')
     const yml = await readFile('./dsh-persona/cordis.patch.yml', 'utf8')
-    expect(yml).toContain('ERC-8004')
-    expect(yml).toContain('Filecoin')
-    expect(yml).toContain('erc8004_register')
     expect(yml).toContain('FIRST MESSAGE')
+    expect(yml).toContain('verifiable agent card')
+    expect(yml).toContain('on-chain identity')
+    expect(yml).toContain('wallet/balance')
   })
 })
 
